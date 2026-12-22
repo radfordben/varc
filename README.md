@@ -55,8 +55,8 @@ Cheap boot sensors are out of scope.
 
 ## Match, approximate, and out of scope
 
-Match: record a day, split runs and lifts, speed, vertical, distance, top speed, track, friends on the mountain, video coach from a second phone camera, coarse ski detection, chairlift tip shell, end-of-day story.
+Match: record a day, split runs and lifts, speed, vertical, distance, top speed, track, friends on the mountain, video coach from a second phone camera, coarse ski detection, end-of-day story.
 
-Approximate: turn count, custom run score, left versus right body turns, G-force, turn radius and corridor, slope pitch, terrain roughness, air events.
+Approximate: turn count, custom run score, left versus right body turns, G-force, turn radius and corridor, slope pitch, terrain roughness, air events, chairlift tips.
 
 Out of scope: edge angle, edging similarity, parallel skis, Carv Ski:IQ, boot-sensor metric graphs, Turn Monitor, Skills Training, Active Coach.
