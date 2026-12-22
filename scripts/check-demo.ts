@@ -1,0 +1,56 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { analyzeSession } from "../src/analyze.ts";
+import { OUT_OF_SCOPE } from "../src/domain.ts";
+import { parseGpx, parseSessionInput } from "../src/parse.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+function fail(message: string): never {
+  console.error(`Demo check failed: ${message}`);
+  process.exit(1);
+  throw new Error(message);
+}
+
+const sample = parseSessionInput(
+  JSON.parse(readFileSync(join(root, "public", "fixtures", "sample-day.json"), "utf8")),
+);
+const analysis = analyzeSession(sample);
+if (!analysis.skiingDetected) fail("sample day did not detect skiing");
+if (analysis.day.runCount !== 2) fail(`expected 2 runs, got ${analysis.day.runCount}`);
+if (analysis.day.liftCount !== 2) fail(`expected 2 lifts, got ${analysis.day.liftCount}`);
+if (analysis.day.distanceM <= 0) fail("distance was not positive");
+if (analysis.day.verticalM <= 0) fail("vertical was not positive");
+if (analysis.day.topSpeedMps <= 0) fail("top speed was not positive");
+if (analysis.points.length < 2) fail("track was empty");
+if (analysis.turns.length < 8) fail("turn approximation produced fewer than 8 turns");
+if (!analysis.score.ready || analysis.score.value === null) fail("run score was not ready");
+if (analysis.score.disclaimer !== "Custom approximation, not Ski:IQ") {
+  fail("run score was not labeled as a custom approximation");
+}
+if (!analysis.chairliftTip) fail("chairlift tip was missing");
+if (analysis.metrics.some((metric) => /edge angle|similarity|ski:iq/i.test(metric.label))) {
+  fail("analysis emitted an out-of-scope Carv metric");
+}
+
+const gpx = analyzeSession(
+  parseGpx(readFileSync(join(root, "public", "fixtures", "sample-day.gpx"), "utf8")),
+);
+if (gpx.day.runCount !== 2 || gpx.day.liftCount !== 2) {
+  fail("GPX replay did not split the sample day into 2 runs and 2 lifts");
+}
+
+const ui = readFileSync(join(root, "index.html"), "utf8") + readFileSync(join(root, "src", "main.ts"), "utf8");
+if (!ui.includes("Replay sample day")) fail("demo replay control is missing from the UI");
+if (!ui.includes("Custom approximation, not Ski:IQ")) {
+  fail("UI does not label the phone score as a custom approximation");
+}
+for (const claim of OUT_OF_SCOPE) {
+  if (!ui.toLowerCase().includes(claim.toLowerCase()) && claim !== "boot-sensor Ski:IQ") {
+    fail(`UI does not say that ${claim} is out of scope`);
+  }
+}
+
+console.log("Demo path ok");
+console.log(analysis.story);

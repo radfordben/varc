@@ -1,0 +1,114 @@
+import type { GeoSample, MotionSample, RecorderPhase, SessionInput } from "./domain.ts";
+
+export interface RecorderSnapshot {
+  phase: RecorderPhase;
+  geo: GeoSample[];
+  motion: MotionSample[];
+  error: string | null;
+}
+
+export class SessionRecorder {
+  private phase: RecorderPhase = "idle";
+  private geo: GeoSample[] = [];
+  private motion: MotionSample[] = [];
+  private error: string | null = null;
+  private watchId: number | null = null;
+  private startedAt = 0;
+
+  snapshot(): RecorderSnapshot {
+    return {
+      phase: this.phase,
+      geo: [...this.geo],
+      motion: [...this.motion],
+      error: this.error,
+    };
+  }
+
+  async start(): Promise<void> {
+    if (this.phase === "recording") return;
+    this.geo = [];
+    this.motion = [];
+    this.error = null;
+    this.startedAt = Date.now();
+    await requestMotionPermission();
+    this.phase = "recording";
+    window.addEventListener("devicemotion", this.onMotion);
+    this.watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const altitude = position.coords.altitude;
+        this.geo.push({
+          t: position.timestamp,
+          lat: position.coords.latitude,
+          lon: position.coords.longitude,
+          altitudeM: altitude,
+          altitudeSource: altitude === null ? "none" : "gps",
+          speedMps: position.coords.speed,
+        });
+      },
+      (err) => {
+        this.error = err.message;
+        this.abort();
+      },
+      { enableHighAccuracy: true, maximumAge: 500, timeout: 10000 },
+    );
+  }
+
+  abort(): void {
+    if (this.watchId !== null) {
+      navigator.geolocation.clearWatch(this.watchId);
+      this.watchId = null;
+    }
+    window.removeEventListener("devicemotion", this.onMotion);
+    this.phase = "idle";
+  }
+
+  stop(): SessionInput {
+    this.abort();
+    this.phase = "review";
+    if (this.geo.length < 2) {
+      throw new Error("Recording needs at least two GPS points");
+    }
+    return {
+      id: `live-${this.startedAt}`,
+      name: "Live ski session",
+      startedAt: this.startedAt,
+      geo: [...this.geo],
+      motion: [...this.motion],
+      heart: [],
+      recovery: null,
+      watchTrack: [],
+    };
+  }
+
+  private onMotion = (event: DeviceMotionEvent): void => {
+    if (this.phase !== "recording") return;
+    const acc = event.acceleration ?? event.accelerationIncludingGravity;
+    const rot = event.rotationRate;
+    if (!acc) return;
+    this.motion.push({
+      t: Date.now(),
+      ax: acc.x ?? 0,
+      ay: acc.y ?? 0,
+      az: acc.z ?? 0,
+      gx: degToRad(rot?.beta ?? 0),
+      gy: degToRad(rot?.gamma ?? 0),
+      gz: degToRad(rot?.alpha ?? 0),
+    });
+  };
+}
+
+async function requestMotionPermission(): Promise<void> {
+  const motion = DeviceMotionEvent as typeof DeviceMotionEvent & {
+    requestPermission?: () => Promise<string>;
+  };
+  if (typeof motion.requestPermission === "function") {
+    const result = await motion.requestPermission();
+    if (result !== "granted") {
+      throw new Error("Motion permission was not granted");
+    }
+  }
+}
+
+function degToRad(deg: number): number {
+  return (deg * Math.PI) / 180;
+}
