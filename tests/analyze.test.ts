@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { analyzeSession } from "../src/analyze.ts";
+import { parseCrewSnapshot } from "../src/crew.ts";
 import { parseGpx, parseOuraImport, parseSessionInput, parseWatchImport } from "../src/parse.ts";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "fixtures");
@@ -70,6 +71,18 @@ describe("Slopes-style GPX import", () => {
 
   it("rejects a GPX file with too few points", () => {
     expect(() => parseGpx("<gpx></gpx>")).toThrow(/two track points/);
+  });
+});
+
+describe("friends on the mountain", () => {
+  it("loads two sample friends with map coordinates", () => {
+    const crew = parseCrewSnapshot(
+      JSON.parse(readFileSync(join(fixtures, "sample-friends.json"), "utf8")),
+    );
+    expect(crew.friends).toHaveLength(2);
+    expect(crew.friends[0]?.name).toBe("Alex");
+    expect(crew.friends[1]?.name).toBe("Sam");
+    expect(crew.friends.every((friend) => Number.isFinite(friend.lat))).toBe(true);
   });
 });
 

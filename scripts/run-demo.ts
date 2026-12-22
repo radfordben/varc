@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeSession, formatMetric } from "../src/analyze.ts";
+import { parseCrewSnapshot } from "../src/crew.ts";
 import { parseGpx, parseSessionInput } from "../src/parse.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -24,3 +25,8 @@ console.log(`Chairlift tip: ${analysis.chairliftTip}`);
 console.log(
   `GPX replay: ${gpx.day.runCount} runs, ${gpx.day.liftCount} lifts, motion ${gpx.motionUsed}`,
 );
+const crew = parseCrewSnapshot(
+  JSON.parse(readFileSync(join(root, "public", "fixtures", "sample-friends.json"), "utf8")),
+);
+console.log(`Sample friends: ${crew.friends.map((friend) => friend.name).join(", ")}`);
+console.log("Sample coach clip: public/fixtures/sample-coach.webm");

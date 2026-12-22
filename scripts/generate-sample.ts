@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -213,6 +214,42 @@ writeFileSync(join(fixtures, "sample-day.json"), `${JSON.stringify(built.session
 writeFileSync(join(fixtures, "sample-day.gpx"), built.gpx);
 writeFileSync(join(fixtures, "sample-watch.json"), `${JSON.stringify(built.watch)}\n`);
 writeFileSync(join(fixtures, "sample-oura.json"), `${JSON.stringify(built.oura, null, 2)}\n`);
+const friendA = built.session.geo[220];
+const friendB = built.session.geo[520];
+writeFileSync(
+  join(fixtures, "sample-friends.json"),
+  `${JSON.stringify({
+    friends: [
+      { id: "alex", name: "Alex", lat: friendA.lat, lon: friendA.lon, t: friendA.t },
+      { id: "sam", name: "Sam", lat: friendB.lat, lon: friendB.lon, t: friendB.t },
+    ],
+  })}\n`,
+);
+const videoPath = join(fixtures, "sample-coach.webm");
+const ffmpeg = spawnSync(
+  "ffmpeg",
+  [
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=0x1f4d3a:s=320x240:d=3",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:duration=3",
+    "-shortest",
+    "-c:v",
+    "libvpx",
+    "-c:a",
+    "libvorbis",
+    videoPath,
+  ],
+  { encoding: "utf8" },
+);
+if (ffmpeg.status !== 0) {
+  throw new Error(`ffmpeg failed to write sample coach video: ${ffmpeg.stderr}`);
+}
 console.log(
   `Wrote sample day with ${built.session.geo.length} GPS points and ${built.session.motion.length} motion samples`,
 );

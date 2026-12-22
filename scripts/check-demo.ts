@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeSession } from "../src/analyze.ts";
+import { parseCrewSnapshot } from "../src/crew.ts";
 import { OUT_OF_SCOPE } from "../src/domain.ts";
 import { parseGpx, parseSessionInput } from "../src/parse.ts";
 
@@ -43,9 +44,26 @@ if (gpx.day.runCount !== 2 || gpx.day.liftCount !== 2) {
 
 const ui = readFileSync(join(root, "index.html"), "utf8") + readFileSync(join(root, "src", "main.ts"), "utf8");
 if (!ui.includes("Replay sample day")) fail("demo replay control is missing from the UI");
+if (!ui.includes("Record session")) fail("phone recording control is missing from the UI");
+if (!ui.includes("Geolocation and DeviceMotion")) {
+  fail("UI does not name the phone browser live path");
+}
+if (!ui.includes("Friends on the mountain")) fail("friends on the mountain is missing from the UI");
+if (!ui.includes("Video coach")) fail("video coach is missing from the UI");
+if (!ui.includes("cannot read the Apple Watch Ultra 2 or the Oura Ring 4")) {
+  fail("UI does not say what Watch and Oura cannot be read");
+}
 if (!ui.includes("Custom approximation, not Ski:IQ")) {
   fail("UI does not label the phone score as a custom approximation");
 }
+
+const friends = parseCrewSnapshot(
+  JSON.parse(readFileSync(join(root, "public", "fixtures", "sample-friends.json"), "utf8")),
+);
+if (friends.friends.length < 2) fail("sample crew needs at least two friends");
+
+const clip = statSync(join(root, "public", "fixtures", "sample-coach.webm"));
+if (clip.size < 1000) fail("sample coach clip is missing or empty");
 for (const claim of OUT_OF_SCOPE) {
   if (!ui.toLowerCase().includes(claim.toLowerCase()) && claim !== "boot-sensor Ski:IQ") {
     fail(`UI does not say that ${claim} is out of scope`);

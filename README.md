@@ -1,6 +1,6 @@
 # Varc
 
-Varc is a phone-first ski day log and coaching approximation. It records or replays a ski session, splits runs and lifts, and shows speed, vertical, distance, a track, and the coaching metrics that an iPhone can match or approximate.
+Varc is a phone-first ski day log and coaching approximation. The live path is a phone browser using Geolocation and DeviceMotion. Varc records or replays a ski session, splits runs and lifts, and shows speed, vertical, distance, a track, friends on the mountain, video coach clips, and the coaching metrics that a phone can match or approximate.
 
 Varc is not Carv. A phone score is a custom approximation, not Ski:IQ. This build does not claim edge angle, ski-to-ski similarity, or Carv Ski:IQ.
 
@@ -13,9 +13,15 @@ npm run demo
 npm run dev
 ```
 
-Open the local URL from `npm run dev`. Click **Replay sample day**. That path replays `public/fixtures/sample-day.json` through the same analysis used for a live recording.
+Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone.
 
 `npm run demo` prints the sample-day summary in the terminal.
+
+## Live phone path
+
+On a phone browser, tap **Record session**. Varc reads Geolocation and DeviceMotion. Tap **Share my location** so another phone on the same Varc server can appear under **Friends on the mountain**. On a second phone, open **Video coach**, then **Open camera**, and film the skier.
+
+Browser altitude is GPS altitude. This browser path cannot read the iPhone barometer.
 
 ## Checks
 
@@ -23,25 +29,22 @@ Open the local URL from `npm run dev`. Click **Replay sample day**. That path re
 npm run check
 ```
 
-This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show day stats, draw a track, or label the phone score as a custom approximation.
+This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, or keep the honesty labels.
 
-## What you can do
+## Watch and Oura
 
-- Replay the sample day, including phone-like GPS, barometer, and motion.
-- Replay or import a Slopes-style GPX file.
-- Record a session from the browser GPS and motion sensors.
-- Add optional Watch and Oura JSON files as context. Those files do not change the run score.
+This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Optional JSON files can add heart rate or recovery after the fact. Those files do not change the run score.
 
 ## Hardware that was not verified
 
-This version was not run on a real iPhone 15 Pro, Apple Watch Ultra 2, or Oura Ring 4. Live Core Motion, the iPhone barometer, Watch GPS, Watch heart rate, and Oura recovery were not measured on those devices. Browser recording uses Geolocation and DeviceMotion. Browser altitude is GPS altitude.
+This version was not run on a real iPhone 15 Pro, Apple Watch Ultra 2, or Oura Ring 4. Live Core Motion, the iPhone barometer, Watch sensors, Oura sensors, a live second-phone camera, and live multi-phone location sharing were not measured on those devices.
 
 Cheap boot sensors are out of scope.
 
 ## Match, approximate, and out of scope
 
-Match: record a day, split runs and lifts, speed, vertical, distance, top speed, track, coarse ski detection, chairlift tip shell, end-of-day story.
+Match: record a day, split runs and lifts, speed, vertical, distance, top speed, track, friends on the mountain, video coach from a second phone camera, coarse ski detection, chairlift tip shell, end-of-day story.
 
 Approximate: turn count, custom run score, left versus right body turns, G-force, turn radius and corridor, slope pitch, terrain roughness, air events.
 
-Out of scope: edge angle, edging similarity, parallel skis, Carv Ski:IQ, boot-sensor metric graphs, Turn Monitor, Skills Training, Active Coach, friends on the mountain, video coach.
+Out of scope: edge angle, edging similarity, parallel skis, Carv Ski:IQ, boot-sensor metric graphs, Turn Monitor, Skills Training, Active Coach.
