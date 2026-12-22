@@ -214,6 +214,29 @@ writeFileSync(join(fixtures, "sample-day.json"), `${JSON.stringify(built.session
 writeFileSync(join(fixtures, "sample-day.gpx"), built.gpx);
 writeFileSync(join(fixtures, "sample-watch.json"), `${JSON.stringify(built.watch)}\n`);
 writeFileSync(join(fixtures, "sample-oura.json"), `${JSON.stringify(built.oura, null, 2)}\n`);
+const ouraHeartRows = built.session.heart
+  .filter((_, index) => index % 60 === 0)
+  .map((sample) => `${new Date(sample.t).toISOString()},${sample.bpm},awake`);
+writeFileSync(
+  join(fixtures, "sample-oura-heartrate.csv"),
+  `timestamp,bpm,source\n${ouraHeartRows.join("\n")}\n`,
+);
+writeFileSync(
+  join(fixtures, "sample-oura-readiness.csv"),
+  `day;score;timestamp\n2026-01-15;78;2026-01-15T08:00:00.000Z\n`,
+);
+writeFileSync(
+  join(fixtures, "sample-oura-heartrate-api.json"),
+  `${JSON.stringify({
+    data: built.session.heart
+      .filter((_, index) => index % 60 === 0)
+      .map((sample) => ({
+        timestamp: new Date(sample.t).toISOString(),
+        bpm: sample.bpm,
+        source: "awake",
+      })),
+  })}\n`,
+);
 const friendA = built.session.geo[220];
 const friendB = built.session.geo[520];
 writeFileSync(

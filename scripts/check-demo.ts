@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { analyzeSession } from "../src/analyze.ts";
 import { parseCrewSnapshot } from "../src/crew.ts";
 import { OUT_OF_SCOPE } from "../src/domain.ts";
+import { parseOuraExport } from "../src/oura.ts";
 import { parseGpx, parseSessionInput } from "../src/parse.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -53,6 +54,25 @@ if (!ui.includes("Video coach")) fail("video coach is missing from the UI");
 if (!ui.includes("cannot read the Apple Watch Ultra 2 or the Oura Ring 4")) {
   fail("UI does not say what Watch and Oura cannot be read");
 }
+if (!ui.includes("Import Slopes GPX")) fail("Slopes GPX import is missing from the UI");
+if (!ui.includes("Add Oura CSV or JSON")) fail("Oura CSV import is missing from the UI");
+if (!ui.includes("Apple does not publish that XML schema")) {
+  fail("UI does not say the Apple Watch workout export schema is undocumented");
+}
+if (!ui.includes("does not stream Watch or Oura")) {
+  fail("UI claims or omits the live Watch and Oura limit");
+}
+
+const ouraHeart = parseOuraExport(
+  readFileSync(join(root, "public", "fixtures", "sample-oura-heartrate.csv"), "utf8"),
+  "sample-oura-heartrate.csv",
+);
+const ouraReady = parseOuraExport(
+  readFileSync(join(root, "public", "fixtures", "sample-oura-readiness.csv"), "utf8"),
+  "sample-oura-readiness.csv",
+);
+if (ouraHeart.heart.length < 5) fail("Oura heart-rate CSV fixture did not parse");
+if (ouraReady.recovery?.readiness !== 78) fail("Oura readiness CSV fixture did not parse");
 if (!ui.includes("Custom approximation, not Ski:IQ")) {
   fail("UI does not label the phone score as a custom approximation");
 }

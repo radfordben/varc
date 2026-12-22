@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { analyzeSession } from "../src/analyze.ts";
 import { parseCrewSnapshot } from "../src/crew.ts";
+import { parseOuraExport } from "../src/oura.ts";
 import { parseGpx, parseOuraImport, parseSessionInput, parseWatchImport } from "../src/parse.ts";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "fixtures");
@@ -97,5 +98,24 @@ describe("optional Watch and Oura files", () => {
     expect(watch.heart.length).toBeGreaterThan(10);
     expect(watch.track.length).toBeGreaterThan(10);
     expect(oura.readiness).toBe(78);
+  });
+
+  it("reads documented Oura CSV heart rate and readiness exports", () => {
+    const heart = parseOuraExport(
+      readFileSync(join(fixtures, "sample-oura-heartrate.csv"), "utf8"),
+      "sample-oura-heartrate.csv",
+    );
+    const ready = parseOuraExport(
+      readFileSync(join(fixtures, "sample-oura-readiness.csv"), "utf8"),
+      "sample-oura-readiness.csv",
+    );
+    const api = parseOuraExport(
+      readFileSync(join(fixtures, "sample-oura-heartrate-api.json"), "utf8"),
+      "sample-oura-heartrate-api.json",
+    );
+    expect(heart.heart.length).toBeGreaterThan(5);
+    expect(heart.heart[0]?.bpm).toBeGreaterThan(80);
+    expect(ready.recovery?.readiness).toBe(78);
+    expect(api.heart.length).toBe(heart.heart.length);
   });
 });

@@ -1,7 +1,8 @@
 import { analyzeSession, formatMetric } from "./analyze.ts";
 import { parseCrewSnapshot, type CrewMember } from "./crew.ts";
 import type { SessionAnalysis, SessionInput } from "./domain.ts";
-import { parseGpx, parseOuraImport, parseSessionInput, parseWatchImport } from "./parse.ts";
+import { parseOuraExport } from "./oura.ts";
+import { parseGpx, parseSessionInput, parseWatchImport } from "./parse.ts";
 import { SessionRecorder } from "./record.ts";
 import { VideoCoach } from "./video.ts";
 
@@ -156,6 +157,23 @@ async function stopClip(): Promise<void> {
   }
 }
 
+function applyOuraExport(text: string, filename: string): void {
+  if (!currentInput) {
+    throw new Error("Replay or import a ski session before adding Oura context");
+  }
+  const imported = parseOuraExport(text, filename);
+  const merged: SessionInput = { ...currentInput };
+  if (imported.heart.length > 0) merged.heart = imported.heart;
+  if (imported.recovery) merged.recovery = imported.recovery;
+  show(merged);
+}
+
+async function loadSampleOura(path: string): Promise<void> {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`Sample Oura fixture is missing: ${path}`);
+  applyOuraExport(await response.text(), path);
+}
+
 async function onFile(event: Event, kind: "gpx" | "session" | "watch" | "oura"): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -164,6 +182,10 @@ async function onFile(event: Event, kind: "gpx" | "session" | "watch" | "oura"):
     const text = await file.text();
     if (kind === "gpx") {
       show(parseGpx(text, file.name));
+      return;
+    }
+    if (kind === "oura") {
+      applyOuraExport(text, file.name);
       return;
     }
     const json = JSON.parse(text) as unknown;
@@ -175,13 +197,9 @@ async function onFile(event: Event, kind: "gpx" | "session" | "watch" | "oura"):
       throw new Error("Replay or import a ski session before adding Watch or Oura context");
     }
     const merged: SessionInput = { ...currentInput };
-    if (kind === "watch") {
-      const watch = parseWatchImport(json);
-      merged.heart = watch.heart;
-      merged.watchTrack = watch.track;
-    } else {
-      merged.recovery = parseOuraImport(json);
-    }
+    const watch = parseWatchImport(json);
+    merged.heart = watch.heart;
+    merged.watchTrack = watch.track;
     show(merged);
   } catch (err) {
     fail(err);
@@ -261,10 +279,10 @@ function render(): void {
       </div>
       <p class="muted">Browser altitude is GPS altitude, not the iPhone barometer. Replay stays available so the demo can run without a ski day.</p>
       <div class="row">
-        <label class="ghost">Import GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden /></label>
+        <label class="ghost">Import Slopes GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden /></label>
         <label class="ghost">Import session JSON <input id="session" type="file" accept="application/json" hidden /></label>
-        <label class="ghost">Add Watch file <input id="watch" type="file" accept="application/json" hidden /></label>
-        <label class="ghost">Add Oura file <input id="oura" type="file" accept="application/json" hidden /></label>
+        <label class="ghost">Add Watch JSON <input id="watch" type="file" accept="application/json" hidden /></label>
+        <label class="ghost">Add Oura CSV or JSON <input id="oura" type="file" accept=".csv,text/csv,application/json" hidden /></label>
       </div>
       ${recording ? `<p>Recording. GPS points: ${snap.geo.length}. Motion samples: ${snap.motion.length}.</p>` : ""}
       ${error ? `<p class="error">${error}</p>` : ""}
@@ -302,7 +320,12 @@ function render(): void {
     ${analysis ? reviewHtml(analysis) : `<div class="card"><p>Record on this phone, or replay the sample day to verify Varc without a live ski day.</p></div>`}
     <div class="card">
       <h2>Watch and Oura</h2>
-      <p>This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Optional JSON files can add heart rate or recovery after the fact. Those files do not change the run score.</p>
+      <p>This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Varc does not stream Watch or Oura data.</p>
+      <p>Slopes GPX is the documented ski-track export. Oura documents a Membership Hub CSV export, with fields from the Oura API v2 heart-rate and readiness models. Apple documents Health Export All Health Data as XML, but Apple does not publish that XML schema or a single Apple Watch workout export. Watch import therefore stays on the current JSON file. Imported files do not change the run score.</p>
+      <div class="row">
+        <button class="ghost" id="sample-oura-hr">Load sample Oura heart-rate CSV</button>
+        <button class="ghost" id="sample-oura-ready">Load sample Oura readiness CSV</button>
+      </div>
     </div>
     <div class="card">
       <h2>Not verified on hardware</h2>
@@ -332,6 +355,12 @@ function render(): void {
   app!.querySelector("#stop-clip")?.addEventListener("click", () => void stopClip());
   app!.querySelector("#sample-clip")?.addEventListener("click", () => {
     void loadSampleClip().catch(fail);
+  });
+  app!.querySelector("#sample-oura-hr")?.addEventListener("click", () => {
+    void loadSampleOura("/fixtures/sample-oura-heartrate.csv").catch(fail);
+  });
+  app!.querySelector("#sample-oura-ready")?.addEventListener("click", () => {
+    void loadSampleOura("/fixtures/sample-oura-readiness.csv").catch(fail);
   });
   bindFile("#gpx", "gpx");
   bindFile("#session", "session");

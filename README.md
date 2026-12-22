@@ -13,7 +13,7 @@ npm run demo
 npm run dev
 ```
 
-Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone.
+Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone. After the sample day is loaded, click **Load sample Oura heart-rate CSV** or **Load sample Oura readiness CSV**.
 
 `npm run demo` prints the sample-day summary in the terminal.
 
@@ -29,11 +29,22 @@ Browser altitude is GPS altitude. This browser path cannot read the iPhone barom
 npm run check
 ```
 
-This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, or keep the honesty labels.
+This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, parse the Oura CSV fixtures, or keep the honesty labels.
 
 ## Watch and Oura
 
-This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Optional JSON files can add heart rate or recovery after the fact. Those files do not change the run score.
+This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. Varc does not stream Watch or Oura data. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection.
+
+Formats that work:
+
+- Slopes GPX, including the documented raw GPS export.
+- Oura Membership Hub CSV. Oura documents CSV export and says the data models match Oura API v2. Varc reads heart-rate fields `timestamp` and `bpm`, and readiness fields `day` and `score`. Comma and semicolon separators both work.
+- Oura API v2 JSON documents with a `data` list of heart-rate or readiness records.
+- The existing Varc Watch JSON and Oura JSON files.
+
+Apple documents Health **Export All Health Data** as XML. Apple does not publish that XML schema, and Apple does not document a single Apple Watch workout export. Watch import therefore stays on the current JSON file. A GPX track can still be imported as a ski track, but that is not an Apple-documented Watch workout export.
+
+Imported files do not change the run score.
 
 ## Hardware that was not verified
 
