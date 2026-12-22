@@ -24,6 +24,10 @@ let appleHealthNote = "No Apple Health export loaded.";
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Missing #app");
 
+function publicUrl(path: string): string {
+  return `${import.meta.env.BASE_URL}${path.replace(/^\//, "")}`;
+}
+
 function visibleError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   return message.trim() || "The action failed";
@@ -59,7 +63,7 @@ function fail(err: unknown): void {
 }
 
 async function replaySample(): Promise<void> {
-  const response = await fetch("/fixtures/sample-day.json");
+  const response = await fetch(publicUrl("fixtures/sample-day.json"));
   if (!response.ok) throw new Error("Sample day fixture is missing");
   show(parseSessionInput(await response.json()));
   await loadSampleFriends();
@@ -67,7 +71,7 @@ async function replaySample(): Promise<void> {
 }
 
 async function replayGpx(): Promise<void> {
-  const response = await fetch("/fixtures/sample-day.gpx");
+  const response = await fetch(publicUrl("fixtures/sample-day.gpx"));
   if (!response.ok) throw new Error("Sample GPX fixture is missing");
   show(parseGpx(await response.text(), "Sample Slopes GPX"));
   await loadSampleFriends();
@@ -75,7 +79,7 @@ async function replayGpx(): Promise<void> {
 }
 
 async function loadSampleFriends(): Promise<void> {
-  const response = await fetch("/fixtures/sample-friends.json");
+  const response = await fetch(publicUrl("fixtures/sample-friends.json"));
   if (!response.ok) throw new Error("Sample friends fixture is missing");
   friends = parseCrewSnapshot(await response.json()).friends;
   crewNote = "Demo friends from the sample crew file. Live sharing uses this Varc server.";
@@ -83,7 +87,7 @@ async function loadSampleFriends(): Promise<void> {
 }
 
 async function loadSampleClip(): Promise<void> {
-  videoCoach.loadClip("/fixtures/sample-coach.webm");
+  videoCoach.loadClip(publicUrl("fixtures/sample-coach.webm"));
   render();
 }
 
@@ -217,7 +221,7 @@ async function applyAppleHealth(bytes: Uint8Array, filename: string): Promise<vo
 }
 
 async function loadSampleAppleHealth(): Promise<void> {
-  const response = await fetch("/fixtures/sample-apple-health.zip");
+  const response = await fetch(publicUrl("fixtures/sample-apple-health.zip"));
   if (!response.ok) throw new Error("Sample Apple Health export fixture is missing");
   await applyAppleHealth(new Uint8Array(await response.arrayBuffer()), "sample-apple-health.zip");
 }
@@ -418,10 +422,10 @@ function render(): void {
     void loadSampleAppleHealth().catch(fail);
   });
   app!.querySelector("#sample-oura-hr")?.addEventListener("click", () => {
-    void loadSampleOura("/fixtures/sample-oura-heartrate.csv").catch(fail);
+    void loadSampleOura(publicUrl("fixtures/sample-oura-heartrate.csv")).catch(fail);
   });
   app!.querySelector("#sample-oura-ready")?.addEventListener("click", () => {
-    void loadSampleOura("/fixtures/sample-oura-readiness.csv").catch(fail);
+    void loadSampleOura(publicUrl("fixtures/sample-oura-readiness.csv")).catch(fail);
   });
   bindFile("#gpx", "gpx");
   bindFile("#session", "session");

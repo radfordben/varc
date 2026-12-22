@@ -96,6 +96,12 @@ if (appleHealth.heart.length < 5) fail("Apple Health zip fixture did not yield h
 if (!ui.includes("Custom approximation, not Ski:IQ")) {
   fail("UI does not label the phone score as a custom approximation");
 }
+if (ui.includes('"/fixtures/') || ui.includes("'/fixtures/") || ui.includes("`/fixtures/")) {
+  fail("fixture URLs must use the Vite base path so GitHub Pages can load them under /varc/");
+}
+if (!ui.includes("import.meta.env.BASE_URL")) {
+  fail("UI does not prefix public files with the Vite base path");
+}
 
 const friends = parseCrewSnapshot(
   JSON.parse(readFileSync(join(root, "public", "fixtures", "sample-friends.json"), "utf8")),

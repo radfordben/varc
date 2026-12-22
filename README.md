@@ -17,6 +17,14 @@ Open the local URL from `npm run dev`. Click **Replay sample day** to verify wit
 
 `npm run demo` prints the sample-day summary in the terminal.
 
+## GitHub Pages
+
+The project site is `https://radfordben.github.io/varc/`. The Pages build sets Vite `base` to `/varc/` so sample fixtures load under that path. After GitHub Pages is enabled for this repository, a push to `main` publishes the built app.
+
+```bash
+VARC_PAGES=1 npm run build
+```
+
 ## Live phone path
 
 On a phone browser, tap **Record session**. Varc reads Geolocation and DeviceMotion. Tap **Share my location** so another phone on the same Varc server can appear under **Friends on the mountain**. On a second phone, open **Video coach**, then **Open camera**, and film the skier.
