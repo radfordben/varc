@@ -1,0 +1,218 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { headingDeg, offsetLatLon, toRad } from "../src/geo.ts";
+import type {
+  GeoSample,
+  HeartSample,
+  MotionSample,
+  RecoveryContext,
+  SessionInput,
+} from "../src/domain.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const fixtures = join(root, "public", "fixtures");
+
+const START = Date.parse("2026-01-15T16:00:00.000Z");
+const BASE_LAT = 40.651;
+const BASE_LON = -111.508;
+const BASE_ALT = 2100;
+
+type Phase =
+  | { kind: "idle"; seconds: number }
+  | { kind: "lift"; seconds: number; climbM: number; northM: number; eastM: number }
+  | {
+      kind: "run";
+      seconds: number;
+      dropM: number;
+      northM: number;
+      eastM: number;
+      turns: number;
+      amplitudeM: number;
+    };
+
+const PHASES: Phase[] = [
+  { kind: "idle", seconds: 20 },
+  { kind: "lift", seconds: 180, climbM: 360, northM: 900, eastM: 80 },
+  { kind: "idle", seconds: 15 },
+  {
+    kind: "run",
+    seconds: 220,
+    dropM: 360,
+    northM: -820,
+    eastM: 40,
+    turns: 16,
+    amplitudeM: 28,
+  },
+  { kind: "idle", seconds: 18 },
+  { kind: "lift", seconds: 170, climbM: 330, northM: 860, eastM: -60 },
+  { kind: "idle", seconds: 12 },
+  {
+    kind: "run",
+    seconds: 200,
+    dropM: 330,
+    northM: -780,
+    eastM: -30,
+    turns: 14,
+    amplitudeM: 24,
+  },
+  { kind: "idle", seconds: 20 },
+];
+
+function iso(t: number): string {
+  return new Date(t).toISOString();
+}
+
+function build(): {
+  session: SessionInput;
+  gpx: string;
+  watch: { heart: HeartSample[]; track: GeoSample[] };
+  oura: RecoveryContext;
+} {
+  const geo: GeoSample[] = [];
+  const motion: MotionSample[] = [];
+  const heart: HeartSample[] = [];
+  const watchTrack: GeoSample[] = [];
+
+  let t = START;
+  let lat = BASE_LAT;
+  let lon = BASE_LON;
+  let alt = BASE_ALT;
+  let prevLat = lat;
+  let prevLon = lon;
+
+  for (const phase of PHASES) {
+    const steps = phase.seconds;
+    for (let i = 1; i <= steps; i += 1) {
+      const frac = i / steps;
+      let north = 0;
+      let east = 0;
+      let nextAlt = alt;
+      if (phase.kind === "lift") {
+        north = phase.northM * frac;
+        east = phase.eastM * frac;
+        nextAlt = alt + phase.climbM * frac;
+      } else if (phase.kind === "run") {
+        const along = frac;
+        const wave = Math.sin(along * phase.turns * Math.PI * 2);
+        north = phase.northM * along;
+        east = phase.eastM * along + wave * phase.amplitudeM;
+        nextAlt = alt - phase.dropM * along;
+      }
+
+      const originLat = lat;
+      const originLon = lon;
+      const next = offsetLatLon(originLat, originLon, north, east);
+      const prev = geo.at(-1);
+      const speed = prev
+        ? Math.hypot(
+            (next.lat - prev.lat) * 111_320,
+            (next.lon - prev.lon) * 111_320 * Math.cos((next.lat * Math.PI) / 180),
+          )
+        : 0;
+      const sample: GeoSample = {
+        t,
+        lat: next.lat,
+        lon: next.lon,
+        altitudeM: nextAlt,
+        altitudeSource: "barometer",
+        speedMps: speed,
+      };
+      geo.push(sample);
+      watchTrack.push({
+        ...sample,
+        lat: next.lat + 0.00001,
+        lon: next.lon - 0.00001,
+        altitudeSource: "gps",
+      });
+
+      const heading = headingDeg(prevLat, prevLon, next.lat, next.lon);
+      const yaw =
+        phase.kind === "run"
+          ? Math.cos(frac * phase.turns * Math.PI * 2) * toRad(38)
+          : 0;
+      const turnG = phase.kind === "run" ? 0.35 + 0.25 * Math.abs(Math.sin(frac * phase.turns * Math.PI * 2)) : 0.02;
+      for (let m = 0; m < 10; m += 1) {
+        const mt = t + m * 100;
+        motion.push({
+          t: mt,
+          ax: turnG * 9.81 * Math.sin(toRad(heading)),
+          ay: turnG * 9.81 * Math.cos(toRad(heading)),
+          az: 0.05 * 9.81,
+          gx: 0.01,
+          gy: 0.01,
+          gz: yaw,
+        });
+      }
+      heart.push({
+        t,
+        bpm: phase.kind === "run" ? 148 : phase.kind === "lift" ? 112 : 98,
+      });
+
+      prevLat = next.lat;
+      prevLon = next.lon;
+      t += 1000;
+    }
+    if (phase.kind === "lift") {
+      const end = offsetLatLon(lat, lon, phase.northM, phase.eastM);
+      lat = end.lat;
+      lon = end.lon;
+      alt += phase.climbM;
+    } else if (phase.kind === "run") {
+      const end = offsetLatLon(lat, lon, phase.northM, phase.eastM);
+      lat = end.lat;
+      lon = end.lon;
+      alt -= phase.dropM;
+    }
+  }
+
+  const session: SessionInput = {
+    id: "sample-day",
+    name: "Varc sample ski day",
+    startedAt: START,
+    geo,
+    motion,
+    heart,
+    recovery: {
+      source: "oura",
+      readiness: 78,
+      sleepScore: 81,
+      hrvMs: 46,
+    },
+    watchTrack,
+  };
+
+  const gpxPoints = geo
+    .map(
+      (sample) =>
+        `      <trkpt lat="${sample.lat.toFixed(7)}" lon="${sample.lon.toFixed(7)}"><ele>${sample.altitudeM?.toFixed(1)}</ele><time>${iso(sample.t)}</time></trkpt>`,
+    )
+    .join("\n");
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Varc sample, Slopes-style export" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Varc sample ski day</name>
+    <trkseg>
+${gpxPoints}
+    </trkseg>
+  </trk>
+</gpx>
+`;
+
+  return {
+    session,
+    gpx,
+    watch: { heart, track: watchTrack },
+    oura: session.recovery!,
+  };
+}
+
+mkdirSync(fixtures, { recursive: true });
+const built = build();
+writeFileSync(join(fixtures, "sample-day.json"), `${JSON.stringify(built.session)}\n`);
+writeFileSync(join(fixtures, "sample-day.gpx"), built.gpx);
+writeFileSync(join(fixtures, "sample-watch.json"), `${JSON.stringify(built.watch)}\n`);
+writeFileSync(join(fixtures, "sample-oura.json"), `${JSON.stringify(built.oura, null, 2)}\n`);
+console.log(
+  `Wrote sample day with ${built.session.geo.length} GPS points and ${built.session.motion.length} motion samples`,
+);
