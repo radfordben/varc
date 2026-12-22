@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { headingDeg, offsetLatLon, toRad } from "../src/geo.ts";
+import { writeStoredZip } from "../src/zip.ts";
 import type {
   GeoSample,
   HeartSample,
@@ -247,6 +248,18 @@ writeFileSync(
       { id: "sam", name: "Sam", lat: friendB.lat, lon: friendB.lon, t: friendB.t },
     ],
   })}\n`,
+);
+const encoder = new TextEncoder();
+const appleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+`;
+writeFileSync(join(fixtures, "sample-apple-health.xml"), appleXml);
+writeFileSync(
+  join(fixtures, "sample-apple-health.zip"),
+  writeStoredZip([
+    { name: "export.xml", data: encoder.encode(appleXml) },
+    { name: "route.gpx", data: encoder.encode(built.gpx) },
+  ]),
 );
 const videoPath = join(fixtures, "sample-coach.webm");
 const ffmpeg = spawnSync(

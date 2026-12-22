@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { analyzeSession } from "../src/analyze.ts";
+import { parseAppleHealthExport } from "../src/apple-health.ts";
 import { parseCrewSnapshot } from "../src/crew.ts";
 import { parseOuraExport } from "../src/oura.ts";
 import { parseGpx, parseOuraImport, parseSessionInput, parseWatchImport } from "../src/parse.ts";
@@ -117,5 +118,19 @@ describe("optional Watch and Oura files", () => {
     expect(heart.heart[0]?.bpm).toBeGreaterThan(80);
     expect(ready.recovery?.readiness).toBe(78);
     expect(api.heart.length).toBe(heart.heart.length);
+  });
+
+  it("reads a GPX route from the sample Apple Health zip and leaves heart rate unread", async () => {
+    const zip = new Uint8Array(readFileSync(join(fixtures, "sample-apple-health.zip")));
+    const xml = new Uint8Array(readFileSync(join(fixtures, "sample-apple-health.xml")));
+    const fromZip = await parseAppleHealthExport(zip, "sample-apple-health.zip");
+    const fromXml = await parseAppleHealthExport(xml, "sample-apple-health.xml");
+    expect(fromZip.xmlFiles).toContain("export.xml");
+    expect(fromZip.routeFiles.length).toBeGreaterThan(0);
+    expect(fromZip.track.length).toBeGreaterThan(10);
+    expect(fromZip.heart).toEqual([]);
+    expect(fromXml.xmlFiles.length).toBe(1);
+    expect(fromXml.track).toEqual([]);
+    expect(fromXml.heart).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { analyzeSession, formatMetric } from "./analyze.ts";
 import { parseCrewSnapshot, type CrewMember } from "./crew.ts";
 import type { SessionAnalysis, SessionInput } from "./domain.ts";
+import { parseAppleHealthExport } from "./apple-health.ts";
 import { parseOuraExport } from "./oura.ts";
 import { parseGpx, parseSessionInput, parseWatchImport } from "./parse.ts";
 import { SessionRecorder } from "./record.ts";
@@ -18,6 +19,7 @@ let crewTimer: number | null = null;
 let error: string | null = null;
 let friends: CrewMember[] = [];
 let crewNote = "Replay the sample day to place demo friends on the track.";
+let appleHealthNote = "No Apple Health export loaded.";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Missing #app");
@@ -174,11 +176,36 @@ async function loadSampleOura(path: string): Promise<void> {
   applyOuraExport(await response.text(), path);
 }
 
-async function onFile(event: Event, kind: "gpx" | "session" | "watch" | "oura"): Promise<void> {
+async function applyAppleHealth(bytes: Uint8Array, filename: string): Promise<void> {
+  if (!currentInput) {
+    throw new Error("Replay or import a ski session before adding Watch, Apple Health, or Oura context");
+  }
+  const imported = await parseAppleHealthExport(bytes, filename);
+  const merged: SessionInput = { ...currentInput };
+  if (imported.heart.length > 0) merged.heart = imported.heart;
+  if (imported.track.length > 0) merged.watchTrack = imported.track;
+  appleHealthNote = `Loaded ${filename}. XML files: ${imported.xmlFiles.join(", ") || "none"}. GPX route points: ${imported.track.length}. Heart rate from this export: not read.`;
+  show(merged);
+}
+
+async function loadSampleAppleHealth(): Promise<void> {
+  const response = await fetch("/fixtures/sample-apple-health.zip");
+  if (!response.ok) throw new Error("Sample Apple Health export fixture is missing");
+  await applyAppleHealth(new Uint8Array(await response.arrayBuffer()), "sample-apple-health.zip");
+}
+
+async function onFile(
+  event: Event,
+  kind: "gpx" | "session" | "watch" | "oura" | "apple",
+): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
   try {
+    if (kind === "apple") {
+      await applyAppleHealth(new Uint8Array(await file.arrayBuffer()), file.name);
+      return;
+    }
     const text = await file.text();
     if (kind === "gpx") {
       show(parseGpx(text, file.name));
@@ -194,7 +221,7 @@ async function onFile(event: Event, kind: "gpx" | "session" | "watch" | "oura"):
       return;
     }
     if (!currentInput) {
-      throw new Error("Replay or import a ski session before adding Watch or Oura context");
+      throw new Error("Replay or import a ski session before adding Watch, Apple Health, or Oura context");
     }
     const merged: SessionInput = { ...currentInput };
     const watch = parseWatchImport(json);
@@ -282,6 +309,7 @@ function render(): void {
         <label class="ghost">Import Slopes GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden /></label>
         <label class="ghost">Import session JSON <input id="session" type="file" accept="application/json" hidden /></label>
         <label class="ghost">Add Watch JSON <input id="watch" type="file" accept="application/json" hidden /></label>
+        <label class="ghost">Add Apple Health export <input id="apple" type="file" accept=".zip,.xml,application/zip,text/xml" hidden /></label>
         <label class="ghost">Add Oura CSV or JSON <input id="oura" type="file" accept=".csv,text/csv,application/json" hidden /></label>
       </div>
       ${recording ? `<p>Recording. GPS points: ${snap.geo.length}. Motion samples: ${snap.motion.length}.</p>` : ""}
@@ -321,8 +349,10 @@ function render(): void {
     <div class="card">
       <h2>Watch and Oura</h2>
       <p>This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Varc does not stream Watch or Oura data.</p>
-      <p>Slopes GPX is the documented ski-track export. Oura documents a Membership Hub CSV export, with fields from the Oura API v2 heart-rate and readiness models. Apple documents Health Export All Health Data as XML, but Apple does not publish that XML schema or a single Apple Watch workout export. Watch import therefore stays on the current JSON file. Imported files do not change the run score.</p>
+      <p>Slopes GPX is the documented ski-track export. Oura documents a Membership Hub CSV export, with fields from the Oura API v2 heart-rate and readiness models. Apple documents Export All Health Data as XML. This import accepts that XML, or a zip that contains the XML. Apple does not publish the XML field names for heart rate or workout routes. Varc reads a GPX route if the export includes one. It does not read heart rate from the Health XML. Watch JSON still works. Varc does not stream Watch or Oura data. Imported files do not change the run score.</p>
+      <p>${appleHealthNote}</p>
       <div class="row">
+        <button class="ghost" id="sample-apple-health">Load sample Apple Health export</button>
         <button class="ghost" id="sample-oura-hr">Load sample Oura heart-rate CSV</button>
         <button class="ghost" id="sample-oura-ready">Load sample Oura readiness CSV</button>
       </div>
@@ -356,6 +386,9 @@ function render(): void {
   app!.querySelector("#sample-clip")?.addEventListener("click", () => {
     void loadSampleClip().catch(fail);
   });
+  app!.querySelector("#sample-apple-health")?.addEventListener("click", () => {
+    void loadSampleAppleHealth().catch(fail);
+  });
   app!.querySelector("#sample-oura-hr")?.addEventListener("click", () => {
     void loadSampleOura("/fixtures/sample-oura-heartrate.csv").catch(fail);
   });
@@ -365,10 +398,14 @@ function render(): void {
   bindFile("#gpx", "gpx");
   bindFile("#session", "session");
   bindFile("#watch", "watch");
+  bindFile("#apple", "apple");
   bindFile("#oura", "oura");
 }
 
-function bindFile(selector: string, kind: "gpx" | "session" | "watch" | "oura"): void {
+function bindFile(
+  selector: string,
+  kind: "gpx" | "session" | "watch" | "oura" | "apple",
+): void {
   const input = app!.querySelector<HTMLInputElement>(selector);
   const label = input?.parentElement;
   label?.addEventListener("click", () => input?.click());
