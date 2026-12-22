@@ -24,15 +24,37 @@ let appleHealthNote = "No Apple Health export loaded.";
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Missing #app");
 
+function visibleError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.trim() || "The action failed";
+}
+
+function clearErrors(): void {
+  error = null;
+  recorder.clearError();
+}
+
+function stopLiveUpdates(): void {
+  if (liveTimer !== null) window.clearInterval(liveTimer);
+  if (crewTimer !== null) window.clearInterval(crewTimer);
+  liveTimer = null;
+  crewTimer = null;
+}
+
+function bringReviewIntoView(): void {
+  app!.querySelector("#review")?.scrollIntoView({ block: "start" });
+}
+
 function show(input: SessionInput): void {
   currentInput = input;
   analysis = analyzeSession(input);
-  error = null;
+  clearErrors();
   render();
+  bringReviewIntoView();
 }
 
 function fail(err: unknown): void {
-  error = err instanceof Error ? err.message : String(err);
+  error = visibleError(err);
   render();
 }
 
@@ -41,6 +63,7 @@ async function replaySample(): Promise<void> {
   if (!response.ok) throw new Error("Sample day fixture is missing");
   show(parseSessionInput(await response.json()));
   await loadSampleFriends();
+  bringReviewIntoView();
 }
 
 async function replayGpx(): Promise<void> {
@@ -48,6 +71,7 @@ async function replayGpx(): Promise<void> {
   if (!response.ok) throw new Error("Sample GPX fixture is missing");
   show(parseGpx(await response.text(), "Sample Slopes GPX"));
   await loadSampleFriends();
+  bringReviewIntoView();
 }
 
 async function loadSampleFriends(): Promise<void> {
@@ -96,14 +120,20 @@ async function refreshCrew(): Promise<void> {
 
 async function startRecord(): Promise<void> {
   try {
-    await recorder.start();
-    liveTimer = window.setInterval(() => {
+    clearErrors();
+    await recorder.start(() => {
+      if (recorder.snapshot().phase !== "recording") stopLiveUpdates();
       render();
-      void shareLocation().catch(() => undefined);
-    }, 1000);
-    crewTimer = window.setInterval(() => {
-      void refreshCrew();
-    }, 2000);
+    });
+    if (recorder.snapshot().phase === "recording") {
+      liveTimer = window.setInterval(() => {
+        render();
+        void shareLocation().catch(() => undefined);
+      }, 1000);
+      crewTimer = window.setInterval(() => {
+        void refreshCrew();
+      }, 2000);
+    }
     render();
   } catch (err) {
     fail(err);
@@ -112,10 +142,7 @@ async function startRecord(): Promise<void> {
 
 function stopRecord(): void {
   try {
-    if (liveTimer !== null) window.clearInterval(liveTimer);
-    if (crewTimer !== null) window.clearInterval(crewTimer);
-    liveTimer = null;
-    crewTimer = null;
+    stopLiveUpdates();
     show(recorder.stop());
   } catch (err) {
     fail(err);
@@ -417,7 +444,7 @@ function reviewHtml(current: SessionAnalysis): string {
   const kmh = (current.day.topSpeedMps * 3.6).toFixed(1);
   const score = current.score.ready ? `${current.score.value}` : `needs ${8} turns`;
   return `
-    <div class="card">
+    <div class="card" id="review">
       <h2>${current.inputName}</h2>
       <p>${current.story}</p>
       <div class="stats">

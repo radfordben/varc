@@ -14,6 +14,7 @@ export class SessionRecorder {
   private error: string | null = null;
   private watchId: number | null = null;
   private startedAt = 0;
+  private onChange: (() => void) | null = null;
 
   snapshot(): RecorderSnapshot {
     return {
@@ -24,12 +25,17 @@ export class SessionRecorder {
     };
   }
 
-  async start(): Promise<void> {
+  clearError(): void {
+    this.error = null;
+  }
+
+  async start(onChange?: () => void): Promise<void> {
     if (this.phase === "recording") return;
     this.geo = [];
     this.motion = [];
     this.error = null;
     this.startedAt = Date.now();
+    this.onChange = onChange ?? null;
     await requestMotionPermission();
     this.phase = "recording";
     window.addEventListener("devicemotion", this.onMotion);
@@ -46,8 +52,9 @@ export class SessionRecorder {
         });
       },
       (err) => {
-        this.error = err.message;
+        this.error = geolocationErrorMessage(err);
         this.abort();
+        this.onChange?.();
       },
       { enableHighAccuracy: true, maximumAge: 500, timeout: 10000 },
     );
@@ -95,6 +102,17 @@ export class SessionRecorder {
       gz: degToRad(rot?.alpha ?? 0),
     });
   };
+}
+
+export function geolocationErrorMessage(
+  err: Pick<GeolocationPositionError, "code" | "message">,
+): string {
+  const message = err.message.trim();
+  if (message) return message;
+  if (err.code === 1) return "Location permission was denied";
+  if (err.code === 2) return "Location is unavailable";
+  if (err.code === 3) return "Location request timed out";
+  return "Location failed";
 }
 
 async function requestMotionPermission(): Promise<void> {
