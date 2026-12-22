@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeSession } from "../src/analyze.ts";
+import { parseAppleHealthExport } from "../src/apple-health.ts";
 import { parseCrewSnapshot } from "../src/crew.ts";
 import { OUT_OF_SCOPE } from "../src/domain.ts";
 import { parseOuraExport } from "../src/oura.ts";
@@ -56,8 +57,15 @@ if (!ui.includes("cannot read the Apple Watch Ultra 2 or the Oura Ring 4")) {
 }
 if (!ui.includes("Import Slopes GPX")) fail("Slopes GPX import is missing from the UI");
 if (!ui.includes("Add Oura CSV or JSON")) fail("Oura CSV import is missing from the UI");
-if (!ui.includes("Apple does not publish that XML schema")) {
-  fail("UI does not say the Apple Watch workout export schema is undocumented");
+if (!ui.includes("Add Apple Health export")) fail("Apple Health export import is missing from the UI");
+if (!ui.includes("Load sample Apple Health export")) {
+  fail("sample Apple Health export control is missing from the UI");
+}
+if (!ui.includes("HKQuantityTypeIdentifierHeartRate")) {
+  fail("UI does not name the confirmed Apple Health heart-rate field");
+}
+if (!ui.includes("FileReference")) {
+  fail("UI does not name the confirmed Apple Health route field");
 }
 if (!ui.includes("does not stream Watch or Oura")) {
   fail("UI claims or omits the live Watch and Oura limit");
@@ -73,6 +81,18 @@ const ouraReady = parseOuraExport(
 );
 if (ouraHeart.heart.length < 5) fail("Oura heart-rate CSV fixture did not parse");
 if (ouraReady.recovery?.readiness !== 78) fail("Oura readiness CSV fixture did not parse");
+const appleHealth = await parseAppleHealthExport(
+  new Uint8Array(readFileSync(join(root, "public", "fixtures", "sample-apple-health.zip"))),
+  "sample-apple-health.zip",
+);
+if (!appleHealth.xmlFiles.some((name) => name.endsWith("export.xml"))) {
+  fail("Apple Health zip fixture did not contain export.xml");
+}
+if (!appleHealth.routeFiles.some((name) => name.endsWith("route_sample.gpx"))) {
+  fail("Apple Health zip fixture did not follow the workout route FileReference");
+}
+if (appleHealth.track.length < 10) fail("Apple Health zip fixture did not yield a GPX route");
+if (appleHealth.heart.length < 5) fail("Apple Health zip fixture did not yield heart-rate samples");
 if (!ui.includes("Custom approximation, not Ski:IQ")) {
   fail("UI does not label the phone score as a custom approximation");
 }

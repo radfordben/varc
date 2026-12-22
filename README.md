@@ -13,7 +13,7 @@ npm run demo
 npm run dev
 ```
 
-Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone. After the sample day is loaded, click **Load sample Oura heart-rate CSV** or **Load sample Oura readiness CSV**.
+Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone. After the sample day is loaded, click **Load sample Apple Health export**, **Load sample Oura heart-rate CSV**, or **Load sample Oura readiness CSV**.
 
 `npm run demo` prints the sample-day summary in the terminal.
 
@@ -29,7 +29,7 @@ Browser altitude is GPS altitude. This browser path cannot read the iPhone barom
 npm run check
 ```
 
-This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, parse the Oura CSV fixtures, or keep the honesty labels.
+This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, parse the Oura CSV fixtures, parse the Apple Health export fixture, or keep the honesty labels.
 
 ## Watch and Oura
 
@@ -41,8 +41,9 @@ Formats that work:
 - Oura Membership Hub CSV. Oura documents CSV export and says the data models match Oura API v2. Varc reads heart-rate fields `timestamp` and `bpm`, and readiness fields `day` and `score`. Comma and semicolon separators both work.
 - Oura API v2 JSON documents with a `data` list of heart-rate or readiness records.
 - The existing Varc Watch JSON and Oura JSON files.
+- Apple Health **Export All Health Data**. Apple documents that export as XML. Varc accepts the XML file, or a zip that contains the XML. A published Apple Health export names heart rate as `Record` `type="HKQuantityTypeIdentifierHeartRate"` with `startDate` and `value`, and names a workout route as `WorkoutRoute` with `FileReference` `path`. Varc reads those fields and loads the referenced GPX route. The sample zip is a Varc fixture of that container. It is not a real iPhone export.
 
-Apple documents Health **Export All Health Data** as XML. Apple does not publish that XML schema, and Apple does not document a single Apple Watch workout export. Watch import therefore stays on the current JSON file. A GPX track can still be imported as a ski track, but that is not an Apple-documented Watch workout export.
+Watch JSON still works. A GPX track can still be imported as a ski track.
 
 Imported files do not change the run score.
 
