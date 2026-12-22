@@ -41,7 +41,7 @@ Formats that work:
 - Oura Membership Hub CSV. Oura documents CSV export and says the data models match Oura API v2. Varc reads heart-rate fields `timestamp` and `bpm`, and readiness fields `day` and `score`. Comma and semicolon separators both work.
 - Oura API v2 JSON documents with a `data` list of heart-rate or readiness records.
 - The existing Varc Watch JSON and Oura JSON files.
-- Apple Health **Export All Health Data**. Apple documents that export as XML. Varc accepts the XML file, or a zip that contains the XML. The import reads a GPX route when the export includes one. Apple does not publish the XML field names for heart rate or workout routes, so Varc does not read those XML fields. The sample zip is a Varc fixture of that container. It is not a real iPhone export.
+- Apple Health **Export All Health Data**. Apple documents that export as XML. Varc accepts the XML file, or a zip that contains the XML. A published Apple Health export names heart rate as `Record` `type="HKQuantityTypeIdentifierHeartRate"` with `startDate` and `value`, and names a workout route as `WorkoutRoute` with `FileReference` `path`. Varc reads those fields and loads the referenced GPX route. The sample zip is a Varc fixture of that container. It is not a real iPhone export.
 
 Watch JSON still works. A GPX track can still be imported as a ski track.
 

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { headingDeg, offsetLatLon, toRad } from "../src/geo.ts";
@@ -250,41 +250,80 @@ writeFileSync(
   })}\n`,
 );
 const encoder = new TextEncoder();
+function appleDate(t: number): string {
+  const date = new Date(t);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())} +0000`;
+}
+const heartRecords = built.session.heart
+  .filter((_, index) => index % 30 === 0)
+  .map(
+    (sample) =>
+      `  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="${appleDate(sample.t)}" startDate="${appleDate(sample.t)}" endDate="${appleDate(sample.t)}" value="${sample.bpm}">
+   <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
+  </Record>`,
+  )
+  .join("\n");
+const workoutStart = appleDate(built.session.geo[0]?.t ?? START);
+const workoutEnd = appleDate(built.session.geo[built.session.geo.length - 1]?.t ?? START);
 const appleXml = `<?xml version="1.0" encoding="UTF-8"?>
-<root/>
+<!DOCTYPE HealthData [
+<!-- HealthKit Export Version: 13 -->
+<!ELEMENT WorkoutRoute ((MetadataEntry|FileReference)*)>
+<!ATTLIST WorkoutRoute
+  sourceName     CDATA #REQUIRED
+  startDate      CDATA #REQUIRED
+  endDate        CDATA #REQUIRED
+>
+<!ELEMENT FileReference EMPTY>
+<!ATTLIST FileReference
+  path           CDATA #REQUIRED
+>
+]>
+<HealthData>
+  <ExportDate value="${workoutEnd}"/>
+${heartRecords}
+  <Workout sourceName="Varc sample" startDate="${workoutStart}" endDate="${workoutEnd}">
+    <WorkoutRoute sourceName="Varc sample" startDate="${workoutStart}" endDate="${workoutEnd}">
+      <FileReference path="/workout-routes/route_sample.gpx"/>
+    </WorkoutRoute>
+  </Workout>
+</HealthData>
 `;
 writeFileSync(join(fixtures, "sample-apple-health.xml"), appleXml);
 writeFileSync(
   join(fixtures, "sample-apple-health.zip"),
   writeStoredZip([
-    { name: "export.xml", data: encoder.encode(appleXml) },
-    { name: "route.gpx", data: encoder.encode(built.gpx) },
+    { name: "apple_health_export/export.xml", data: encoder.encode(appleXml) },
+    { name: "apple_health_export/workout-routes/route_sample.gpx", data: encoder.encode(built.gpx) },
   ]),
 );
 const videoPath = join(fixtures, "sample-coach.webm");
-const ffmpeg = spawnSync(
-  "ffmpeg",
-  [
-    "-y",
-    "-f",
-    "lavfi",
-    "-i",
-    "color=c=0x1f4d3a:s=320x240:d=3",
-    "-f",
-    "lavfi",
-    "-i",
-    "sine=frequency=440:duration=3",
-    "-shortest",
-    "-c:v",
-    "libvpx",
-    "-c:a",
-    "libvorbis",
-    videoPath,
-  ],
-  { encoding: "utf8" },
-);
-if (ffmpeg.status !== 0) {
-  throw new Error(`ffmpeg failed to write sample coach video: ${ffmpeg.stderr}`);
+if (!existsSync(videoPath)) {
+  const ffmpeg = spawnSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=0x1f4d3a:s=320x240:d=3",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:duration=3",
+      "-shortest",
+      "-c:v",
+      "libvpx",
+      "-c:a",
+      "libvorbis",
+      videoPath,
+    ],
+    { encoding: "utf8" },
+  );
+  if (ffmpeg.status !== 0) {
+    throw new Error(`ffmpeg failed to write sample coach video: ${ffmpeg.stderr}`);
+  }
 }
 console.log(
   `Wrote sample day with ${built.session.geo.length} GPS points and ${built.session.motion.length} motion samples`,

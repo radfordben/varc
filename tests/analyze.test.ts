@@ -120,17 +120,19 @@ describe("optional Watch and Oura files", () => {
     expect(api.heart.length).toBe(heart.heart.length);
   });
 
-  it("reads a GPX route from the sample Apple Health zip and leaves heart rate unread", async () => {
+  it("reads heart rate and the referenced workout route from the sample Apple Health export", async () => {
     const zip = new Uint8Array(readFileSync(join(fixtures, "sample-apple-health.zip")));
     const xml = new Uint8Array(readFileSync(join(fixtures, "sample-apple-health.xml")));
     const fromZip = await parseAppleHealthExport(zip, "sample-apple-health.zip");
     const fromXml = await parseAppleHealthExport(xml, "sample-apple-health.xml");
-    expect(fromZip.xmlFiles).toContain("export.xml");
-    expect(fromZip.routeFiles.length).toBeGreaterThan(0);
+    expect(fromZip.xmlFiles.some((name) => name.endsWith("export.xml"))).toBe(true);
+    expect(fromZip.routeFiles.some((name) => name.endsWith("route_sample.gpx"))).toBe(true);
     expect(fromZip.track.length).toBeGreaterThan(10);
-    expect(fromZip.heart).toEqual([]);
+    expect(fromZip.heart.length).toBeGreaterThan(5);
+    expect(fromZip.heart[0]?.bpm).toBeGreaterThan(40);
     expect(fromXml.xmlFiles.length).toBe(1);
+    expect(fromXml.heart.length).toBe(fromZip.heart.length);
     expect(fromXml.track).toEqual([]);
-    expect(fromXml.heart).toEqual([]);
+    expect(fromXml.unread.some((note) => note.includes("route_sample.gpx"))).toBe(true);
   });
 });

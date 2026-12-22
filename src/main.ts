@@ -184,7 +184,8 @@ async function applyAppleHealth(bytes: Uint8Array, filename: string): Promise<vo
   const merged: SessionInput = { ...currentInput };
   if (imported.heart.length > 0) merged.heart = imported.heart;
   if (imported.track.length > 0) merged.watchTrack = imported.track;
-  appleHealthNote = `Loaded ${filename}. XML files: ${imported.xmlFiles.join(", ") || "none"}. GPX route points: ${imported.track.length}. Heart rate from this export: not read.`;
+  const missing = imported.unread.length > 0 ? ` ${imported.unread.join(" ")}` : "";
+  appleHealthNote = `Loaded ${filename}. XML files: ${imported.xmlFiles.join(", ") || "none"}. Heart-rate samples: ${imported.heart.length}. GPX route points: ${imported.track.length}.${missing}`;
   show(merged);
 }
 
@@ -349,7 +350,7 @@ function render(): void {
     <div class="card">
       <h2>Watch and Oura</h2>
       <p>This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Varc does not stream Watch or Oura data.</p>
-      <p>Slopes GPX is the documented ski-track export. Oura documents a Membership Hub CSV export, with fields from the Oura API v2 heart-rate and readiness models. Apple documents Export All Health Data as XML. This import accepts that XML, or a zip that contains the XML. Apple does not publish the XML field names for heart rate or workout routes. Varc reads a GPX route if the export includes one. It does not read heart rate from the Health XML. Watch JSON still works. Varc does not stream Watch or Oura data. Imported files do not change the run score.</p>
+      <p>Slopes GPX is the documented ski-track export. Oura documents a Membership Hub CSV export, with fields from the Oura API v2 heart-rate and readiness models. Apple documents Export All Health Data as XML. This import accepts that XML, or a zip that contains the XML. A published Apple Health export names heart-rate records as Record type HKQuantityTypeIdentifierHeartRate, with startDate and value, and names a workout route as WorkoutRoute with FileReference path. Varc reads those fields. Watch JSON still works. Varc does not stream Watch or Oura data. Imported files do not change the run score.</p>
       <p>${appleHealthNote}</p>
       <div class="row">
         <button class="ghost" id="sample-apple-health">Load sample Apple Health export</button>
