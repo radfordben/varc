@@ -1,5 +1,6 @@
 import { focusLabels, type Focus } from "./practice.ts";
 import { coachRuns } from "./coach.ts";
+import { MIN_TURN_COVERAGE } from "./domain.ts";
 import type {
   GeoSample,
   HeartSample,
@@ -30,10 +31,10 @@ export function entryFor(
   journal: Journal,
   sample: boolean,
 ): Entry {
-  const time = session.geo[0].t;
+  const time = session.slopes?.startT ?? session.geo[0].t;
   const totals = coachRuns(a).reduce(
     (r, run) => {
-      if (run.rhythm) {
+      if (run.rhythm && (run.coverage ?? 1) >= MIN_TURN_COVERAGE) {
         r.steady += run.rhythm.steady;
         r.total += run.turns.length;
       }
@@ -43,7 +44,9 @@ export function entryFor(
   );
   const summary = {
     rhythm: totals.total ? Math.round((100 * totals.steady) / totals.total) : null,
-    key: JSON.stringify([sample, session.id, time, session.name]),
+    key: session.slopes
+      ? JSON.stringify(["slopes", time])
+      : JSON.stringify([sample, session.id, time, session.name]),
     name: session.name,
     time,
     runs: a.day.runCount,
@@ -120,6 +123,22 @@ export const logbook = {
   },
   read(key: string): Promise<SessionInput | undefined> {
     return run(["sessions"], "readonly", (tx) => tx.objectStore("sessions").get(key));
+  },
+  addIfMissing({ session, summary }: Entry) {
+    return run(["sessions", "summaries"], "readwrite", (tx) => {
+      const summaries = tx.objectStore("summaries");
+      const existing = summaries.getKey(summary.key);
+      existing.onsuccess = () => {
+        if (existing.result !== undefined) return;
+        tx.objectStore("sessions").add(session, summary.key);
+        summaries.add(summary, summary.key);
+      };
+      return {
+        get result() {
+          return existing.result === undefined;
+        },
+      };
+    });
   },
   save({ session, summary }: Entry) {
     return run(["sessions", "summaries"], "readwrite", (tx) => {

@@ -32,7 +32,9 @@ export function coachRuns(current: SessionAnalysis) {
     .filter((s) => s.kind === "run")
     .map((run) => {
       const turns = current.turns.filter((t) => t.startT >= run.startT && t.endT <= run.endT);
-      return { run, turns, rhythm: rhythm(turns) };
+      const sampled = turns.reduce((total, t) => total + t.endT - t.startT, 0);
+      const coverage = sampled / Math.max(1, run.endT - run.startT);
+      return { run, turns, rhythm: rhythm(turns), ...(current.fromSlopes ? { coverage } : {}) };
     });
 }
 

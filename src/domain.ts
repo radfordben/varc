@@ -36,7 +36,17 @@ export interface RecoveryContext {
   hrvMs: number | null;
 }
 
+export interface SlopesData {
+  startT: number;
+  endT: number;
+  distanceM: number;
+  verticalM: number;
+  topSpeedMps: number;
+  segments: Segment[];
+}
+
 export interface SessionInput {
+  slopes?: SlopesData;
   id: string;
   name: string;
   startedAt: number;
@@ -48,6 +58,8 @@ export interface SessionInput {
 }
 
 export interface TrackPoint {
+  runIndex?: number;
+  speedUnavailable?: boolean;
   breakBefore?: boolean;
   t: number;
   lat: number;
@@ -107,6 +119,7 @@ export interface DayStats {
 }
 
 export interface SessionAnalysis {
+  fromSlopes?: boolean;
   inputName: string;
   points: TrackPoint[];
   segments: Segment[];
@@ -128,6 +141,8 @@ export interface SessionAnalysis {
 export const SCORE_NAME = "Varc run score" as const;
 export const SCORE_DISCLAIMER = "Custom approximation, not Ski:IQ" as const;
 export const MIN_TURNS_FOR_SCORE = 8;
+// Require a representative share of downhill time before comparing imported runs.
+export const MIN_TURN_COVERAGE = 0.5;
 
 export const OUT_OF_SCOPE = [
   "edge angle",

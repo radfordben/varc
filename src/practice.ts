@@ -1,5 +1,11 @@
 import type { coachRuns } from "./coach.ts";
-import { MIN_TURNS_FOR_SCORE, type HeartSample, type Segment, type Turn } from "./domain.ts";
+import {
+  MIN_TURN_COVERAGE,
+  MIN_TURNS_FOR_SCORE,
+  type HeartSample,
+  type Segment,
+  type Turn,
+} from "./domain.ts";
 import { effortTip } from "./insights.ts";
 
 export const focusLabels = {
@@ -99,6 +105,7 @@ function previousRun(runs: Run[], index: number, focus: Task, percent: number) {
   const current = runs[index].run;
   const pitch = (run: Segment) => (Math.atan2(run.verticalM, run.distanceM) * 180) / Math.PI;
   for (let i = index - 1; i >= 0; i--) {
+    if ((runs[i].coverage ?? 1) < MIN_TURN_COVERAGE) continue;
     const prior = runs[i].run;
     const ratio = prior.distanceM / current.distanceM;
     if (ratio < 0.5 || ratio > 2 || Math.abs(pitch(prior) - pitch(current)) > 3) continue;
@@ -132,7 +139,10 @@ export function practice(
   const focus = requested === "auto" ? choose(run) : requested;
   const metric = measure(run, focus);
   const rest = effort !== null && effort >= 8;
-  const previous = metric ? previousRun(runs, index, focus, metric.percent) : null;
+  const previous =
+    metric && (run.coverage ?? 1) >= MIN_TURN_COVERAGE
+      ? previousRun(runs, index, focus, metric.percent)
+      : null;
   const verdict: Verdict = rest
     ? "rest"
     : !metric

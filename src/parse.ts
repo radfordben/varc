@@ -1,3 +1,4 @@
+import { validateSlopes } from "./slopes.ts";
 import { SaxesParser } from "saxes";
 import type {
   AltitudeSource,
@@ -136,6 +137,7 @@ export function parseSessionInput(value: unknown): SessionInput {
     throw new Error("Session needs at least two GPS samples");
   }
   return {
+    ...(row.slopes !== undefined ? { slopes: validateSlopes(row.slopes, geo) } : {}),
     id: asString(row.id, "id"),
     name: asString(row.name, "name"),
     startedAt: timestamp(row.startedAt, "startedAt"),

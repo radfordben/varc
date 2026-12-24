@@ -1,4 +1,6 @@
+import { applySlopes } from "./slopes.ts";
 import {
+  MIN_TURN_COVERAGE,
   MIN_TURNS_FOR_SCORE,
   SCORE_DISCLAIMER,
   SCORE_NAME,
@@ -226,7 +228,7 @@ function segmentStats(points: TrackPoint[], kind: SegmentKind): Segment[] {
 function detectTurns(points: TrackPoint[], motion: MotionSample[]): Turn[] {
   const turns: Turn[] = [];
   for (let i = 0; i < points.length;) {
-    if (points[i].kind !== "run") {
+    if (points[i].kind !== "run" || (points[i].runIndex !== undefined && points[i].speedMps < 2)) {
       i++;
       continue;
     }
@@ -235,6 +237,9 @@ function detectTurns(points: TrackPoint[], motion: MotionSample[]): Turn[] {
     while (
       i < points.length &&
       points[i].kind === "run" &&
+      !points[i].breakBefore &&
+      points[i].runIndex === points[start].runIndex &&
+      (points[i].runIndex === undefined || points[i].speedMps >= 2) &&
       points[i].t - points[i - 1].t <= MAX_TURN_GAP_MS
     )
       i++;
@@ -443,19 +448,31 @@ function metric(
 
 export function analyzeSession(input: SessionInput): SessionAnalysis {
   const points = buildPoints(input.geo);
-  const runs = segmentStats(points, "run");
-  const lifts = segmentStats(points, "lift");
-  const idle = segmentStats(points, "idle");
-  const segments = [...runs, ...lifts, ...idle].sort((a, b) => a.startT - b.startT);
+  const source = input.slopes;
+  if (source) applySlopes(points, source.segments);
+  const segments =
+    source?.segments ??
+    [
+      ...segmentStats(points, "run"),
+      ...segmentStats(points, "lift"),
+      ...segmentStats(points, "idle"),
+    ].sort((a, b) => a.startT - b.startT);
+  const runs = segments.filter((s) => s.kind === "run");
+  const lifts = segments.filter((s) => s.kind === "lift");
   const orderedMotion = input.motion.some((m, i) => i > 0 && m.t < input.motion[i - 1].t)
     ? [...input.motion].sort((a, b) => a.t - b.t)
     : input.motion;
   const motion = downhillMotion(orderedMotion, runs);
   const turns = detectTurns(points, motion);
-  const durationS = points.length > 1 ? (points[points.length - 1].t - points[0].t) / 1000 : 0;
-  const distanceM = runs.reduce((sum, run) => sum + run.distanceM, 0);
-  const verticalM = runs.reduce((sum, run) => sum + run.verticalM, 0);
-  const topSpeedMps = runs.reduce((max, run) => Math.max(max, run.topSpeedMps), 0);
+  const durationS = source
+    ? (source.endT - source.startT) / 1000
+    : points.length > 1
+      ? (points[points.length - 1].t - points[0].t) / 1000
+      : 0;
+  const distanceM = source?.distanceM ?? runs.reduce((sum, run) => sum + run.distanceM, 0);
+  const verticalM = source?.verticalM ?? runs.reduce((sum, run) => sum + run.verticalM, 0);
+  const topSpeedMps =
+    source?.topSpeedMps ?? runs.reduce((max, run) => Math.max(max, run.topSpeedMps), 0);
   const day = {
     distanceM,
     verticalM,
@@ -486,7 +503,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
       skiingDetected ? day.distanceM : null,
       "m",
       runFidelity,
-      "From GPS on ski runs.",
+      source ? "Reported by Slopes." : "From GPS on ski runs.",
     ),
     metric(
       "vertical",
@@ -494,7 +511,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
       skiingDetected ? day.verticalM : null,
       "m",
       runFidelity,
-      "Descent on ski runs.",
+      source ? "Reported by Slopes." : "Descent on ski runs.",
     ),
     metric(
       "topSpeed",
@@ -502,7 +519,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
       skiingDetected ? day.topSpeedMps * 3.6 : null,
       "km/h",
       runFidelity,
-      "Highest GPS speed on a detected run.",
+      source ? "Reported by Slopes." : "Highest GPS speed on a detected run.",
     ),
     metric(
       "turns",
@@ -580,6 +597,13 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
   ];
 
   const score = scoreFromTurns(turns);
+  if (
+    source &&
+    turns.reduce((time, t) => time + t.endT - t.startT, 0) < downhillSeconds * 1000 * MIN_TURN_COVERAGE
+  ) {
+    score.ready = false;
+    score.value = null;
+  }
   const last = runs.at(-1);
   const lastRunTurns = last ? turns.filter((turn) => turn.startT >= last.startT) : [];
   const lastPitch = last ? pitchDeg(last) : null;
@@ -590,6 +614,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
     : null;
 
   const analysis: SessionAnalysis = {
+    fromSlopes: !!source,
     inputName: input.name,
     points,
     segments,

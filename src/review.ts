@@ -2,7 +2,7 @@ import { measurements } from "./insights.ts";
 import { summaryFor, type Summary, type Journal } from "./logbook.ts";
 import { coachRuns } from "./coach.ts";
 import type { CrewMember } from "./crew.ts";
-import type { SessionAnalysis, HeartSample } from "./domain.ts";
+import { MIN_TURN_COVERAGE, type SessionAnalysis, type HeartSample } from "./domain.ts";
 import { icon } from "./icons.ts";
 import { count, duration, escapeHtml } from "./format.ts";
 import { trackSvg } from "./replay.ts";
@@ -33,7 +33,12 @@ function stats(a: SessionAnalysis, unit: ReturnType<typeof measurements>) {
     ["Vertical", runCount ? unit.height(verticalM) : "—"],
     ["Distance", runCount ? unit.distance(distanceM) : "—"],
     ["Top speed", runCount ? unit.speed(topSpeedMps) : "—"],
-    ["Elapsed", duration(durationS)],
+    [
+      "Elapsed",
+      durationS < 3600
+        ? duration(durationS)
+        : `${Math.floor(durationS / 3600)}h${String(Math.floor((durationS % 3600) / 60)).padStart(2, "0")}m`,
+    ],
   ];
   return `<div class="day"><div class="stats">${row
     .map(([label, n]) => {
@@ -41,7 +46,7 @@ function stats(a: SessionAnalysis, unit: ReturnType<typeof measurements>) {
       return `<div><span>${label}</span><strong>${value}</strong> ${units ? `<small>${units}</small>` : ""}</div>`;
     })
     .join("")}</div>
- <div class="summary">${count(runCount, "run")} <i></i> ${count(liftCount, "lift")} <i></i> ${count(a.turns.length, "estimated turn")}</div></div>`;
+ <div class="summary">${count(runCount, "run")} <i></i> ${count(liftCount, "lift")} <i></i> ${a.fromSlopes ? "Slopes" : count(a.turns.length, "estimated turn")}</div></div>`;
 }
 
 function runSelect(runs: Runs, selected: number, us: boolean) {
@@ -53,10 +58,26 @@ function runSelect(runs: Runs, selected: number, us: boolean) {
  </div>`;
 }
 
-function coachHtml(runs: Runs, state: RunView, effort: number | null, heart: HeartSample[]) {
+function coachHtml(
+  runs: Runs,
+  state: RunView,
+  effort: number | null,
+  heart: HeartSample[],
+  us: boolean,
+) {
   const { selected, focus } = state;
-  const { turns, rhythm } = runs[selected];
+  const { turns, rhythm, run, coverage } = runs[selected];
+  const sparse = coverage !== undefined && coverage < MIN_TURN_COVERAGE;
+  const unit = measurements(us);
   const p = practice(runs, selected, focus, effort, heart);
+  // Offer the run with the most time covered for this focus, regardless of its score.
+  const alternate =
+    coverage !== undefined && p.verdict === "insufficient"
+      ? runs.reduce((best, candidate, index) => {
+          if (!candidate.rhythm || (candidate.coverage ?? 0) <= (runs[best]?.coverage ?? 0)) return best;
+          return practice(runs, index, focus).percent !== null ? index : best;
+        }, -1)
+      : -1;
   const previous = p.previous;
   const comparison = !previous
     ? ""
@@ -73,15 +94,27 @@ function coachHtml(runs: Runs, state: RunView, effort: number | null, heart: Hea
     p.verdict === "rest" ? "Recovery" : p.verdict === "insufficient" ? "Check your track" : "Next run";
   return `<div class="coach columns">
  <section class="panel coaching">
- <div class="spread"><div class="overline">${p.title}</div>${focusControl(focus)}</div>
- <div class="score-line"><strong>${p.percent === null ? "—" : p.percent + "%"}</strong>
- <div>${p.target ? `<b>${p.verdict === "met" ? "Goal met" : "Goal"} · ${p.target}%</b>` : ""}<small>${comparison}</small></div></div>
- <p class="evidence">${p.evidence}</p>
- <section class="drill">
+ <div class="spread"><div class="overline">${p.percent === null && coverage !== undefined ? "Run summary" : p.title}</div>${focusControl(focus)}</div>
+ ${
+   p.percent === null && coverage !== undefined
+     ? `<div class="score-line"><strong>${unit.speed(run.topSpeedMps).split(" ")[0]}</strong>
+ <div><b>${unit.speed(run.topSpeedMps).split(" ")[1]}</b><small>Top speed · Slopes</small></div></div>
+ <p class="evidence">${p.focus === "rhythm" ? `Varc found ${count(turns.length, "turn")} in the GPS track. Rhythm needs at least eight.` : p.evidence}</p>`
+     : `<div class="score-line"><strong>${p.percent === null ? "—" : p.percent + "%"}</strong>
+ <div>${sparse ? "<b>Partial track</b>" : p.target ? `<b>${p.verdict === "met" ? "Goal met" : "Goal"} · ${p.target}%</b>` : ""}<small>${comparison}</small></div></div>
+ <p class="evidence">${p.evidence}</p>`
+ }
+ ${coverage !== undefined ? `<p class="muted">${coverage ? `Turn estimates cover ${coverage < 0.01 ? "less than 1" : Math.round(100 * coverage)}% of run time. ` : ""}Varc skips gaps over 2.5 seconds when estimating turns.</p>` : ""}
+ ${
+   p.percent === null && coverage !== undefined && p.verdict !== "rest"
+     ? `<button class="wide" data-view="replay">${icon("play")}Replay run ${selected + 1}</button>
+ ${alternate >= 0 ? `<button class="link" data-run="${alternate}">Review turn sample on run ${alternate + 1}</button>` : ""}`
+     : ` <section class="drill">
  <div class="spread"><b>${icon("gps")}${prompt}</b>${p.target ? `<button class="listen" data-listen="${p.audio}" aria-label="Listen to the drill">${icon("sound")} Listen</button>` : ""}</div>
  <p data-drill>${p.drill}</p>
  </section>
- <p class="muted goal">${p.goal}</p>
+ <p class="muted goal">${sparse && p.verdict !== "rest" ? "Use this drill for practice. The sample covers only part of the run." : p.goal}</p>`
+ }
  </section>
  <div>
  ${
@@ -124,6 +157,7 @@ function replayHtml(
  <div class="spread"><button id="play-run">Play 10×</button><output aria-live="off" id="readout"></output></div>
  <div class="profile"><svg id="elevation" viewBox="0 0 300 48" preserveAspectRatio="none" role="img" aria-label="Elevation during this run"></svg>
  <input type="range" id="scrub" aria-label="Run position" min="0" value="0"></div>
+ ${a.fromSlopes && a.points.some((p) => p.breakBefore && p.t > current.run.startT && p.t <= current.run.endT) ? `<small>Playback skips gaps in the GPS track.</small>` : ""}
  ${current.turns.length ? `<div class="spread steps"><button class="outline" id="prev-turn" aria-label="Previous turn">←</button><span id="turn-label"></span><button class="outline" id="next-turn" aria-label="Next turn">→</button></div>` : ""}
  </div>`
      : ""
@@ -180,8 +214,9 @@ function detailsHtml(
  <p>Oura · ${a.recovery ? `Readiness ${a.recovery.readiness ?? "–"}, sleep ${a.recovery.sleepScore ?? "–"}, HRV ${a.recovery.hrvMs ?? "–"} ms` : "Not loaded"}</p>
  <button class="link" data-page="imports">${icon("import")}Manage imports</button></section>
  <section class="panel"><div class="spread"><h2>Day score</h2><strong class="value">${a.score.ready ? a.score.value + " / 200" : "—"}</strong></div>
+ ${a.fromSlopes ? `<p class="muted">Slopes supplied the runs, lifts, distance, vertical and top speed. Varc estimates turns from GPS.${a.score.ready ? "" : " A day score requires at least eight turns covering half the combined run time."}</p>` : ""}
  <p class="muted">${a.score.disclaimer}. ${a.motionUsed ? "GPS and phone motion" : "GPS only"}. Compare days recorded the same way.</p>
- ${gaps ? `<p class="muted">${count(gaps, "track break")} from pauses or unreliable fixes. Totals cover detected sections.</p>` : ""}
+ ${gaps ? `<p class="muted">${count(gaps, "track break")} from pauses or unreliable fixes. ${a.fromSlopes ? "Slopes totals are preserved." : "Totals cover detected sections."}</p>` : ""}
  <details><summary>Measurements and limits</summary>
  ${a.metrics.map((m) => `<div class="metric"><div class="spread"><b>${m.label}</b><strong>${unit.metric(m)}</strong></div><small>${m.note}</small></div>`).join("")}
  </details></section></div></div>`;
@@ -210,7 +245,7 @@ export function reviewHtml(
  <button data-view="replay" id="replay-link" aria-pressed="${view === "replay"}">Replay</button>
  <button data-view="day" aria-pressed="${view === "day"}">Day log</button></div>
  ${runs.length && view !== "day" ? runSelect(runs, selected, us) : ""}
- ${view === "coach" && runs.length ? coachHtml(runs, state, journal.effort, heart) : view === "replay" ? replayHtml(a, friends, selected, us, runs) : detailsHtml(a, us, journal, saved, sample)}
+ ${view === "coach" && runs.length ? coachHtml(runs, state, journal.effort, heart, us) : view === "replay" ? replayHtml(a, friends, selected, us, runs) : detailsHtml(a, us, journal, saved, sample)}
  <button class="link" id="new">${icon("ski")}New session</button>
  </section>`;
 }
