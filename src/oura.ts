@@ -1,3 +1,4 @@
+import { parseOuraImport } from "./parse.ts";
 import type { HeartSample, RecoveryContext } from "./domain.ts";
 
 export interface OuraImport {
@@ -38,10 +39,10 @@ function headerIndex(headers: string[], names: string[]): number {
 
 function parseTime(value: string, label: string): number {
   const asNumber = Number(value);
-  if (Number.isFinite(asNumber) && value.trim() !== "") {
-    return asNumber > 1e12 ? asNumber : asNumber * 1000;
-  }
-  const parsed = Date.parse(value);
+  const parsed =
+    Number.isFinite(asNumber) && value.trim() !== ""
+      ? new Date(asNumber > 1e12 ? asNumber : asNumber * 1000).getTime()
+      : Date.parse(value);
   if (!Number.isFinite(parsed)) {
     throw new Error(`Oura ${label} has an invalid time`);
   }
@@ -67,7 +68,7 @@ function parseCsv(text: string, day?: string): OuraImport {
     const heart = lines.slice(1).map((line, index) => {
       const cells = splitCsvLine(line, delimiter);
       const bpm = Number(cells[bpmIndex]);
-      if (!Number.isFinite(bpm)) {
+      if (!Number.isFinite(bpm) || bpm <= 0) {
         throw new Error(`Oura heart-rate row ${index + 1} has an invalid bpm`);
       }
       return { t: parseTime(cells[timeIndex] ?? "", `heart-rate row ${index + 1}`), bpm };
@@ -76,24 +77,16 @@ function parseCsv(text: string, day?: string): OuraImport {
   }
 
   if (scoreIndex >= 0 && dayIndex >= 0) {
-    const cells = lines
-      .slice(1)
-      .map((line) => splitCsvLine(line, delimiter))
-      .find((row) => !day || row[dayIndex]?.slice(0, 10) === day);
-    if (!cells) throw new Error(`No Oura readiness found for ${day}`);
-    const score = Number(cells[scoreIndex]);
-    if (!Number.isFinite(score)) {
-      throw new Error("Oura readiness CSV has an invalid score");
+    for (const line of lines.slice(1)) {
+      const cells = splitCsvLine(line, delimiter);
+      if (day && cells[dayIndex]?.slice(0, 10) !== day) continue;
+      if (!cells[scoreIndex]) throw new Error("Oura readiness CSV has an empty score");
+      return {
+        heart: [],
+        recovery: parseOuraImport({ source: "oura", readiness: Number(cells[scoreIndex]) }),
+      };
     }
-    return {
-      heart: [],
-      recovery: {
-        source: "oura",
-        readiness: score,
-        sleepScore: null,
-        hrvMs: null,
-      },
-    };
+    throw new Error(`No Oura readiness found for ${day}`);
   }
 
   throw new Error(
@@ -118,7 +111,7 @@ function parseApiJson(value: unknown, day?: string): OuraImport | null {
         throw new Error(`Oura API heart-rate item ${index} is not an object`);
       }
       const entry = item as Record<string, unknown>;
-      if (typeof entry.bpm !== "number") {
+      if (typeof entry.bpm !== "number" || !Number.isFinite(entry.bpm) || entry.bpm <= 0) {
         throw new Error(`Oura API heart-rate item ${index} is missing bpm`);
       }
       const timeValue =
@@ -133,7 +126,7 @@ function parseApiJson(value: unknown, day?: string): OuraImport | null {
   }
 
   if (
-    typeof sample.score === "number" &&
+    "score" in sample &&
     (typeof sample.day === "string" || typeof sample.timestamp === "string")
   ) {
     const match = row.data.find(
@@ -145,12 +138,7 @@ function parseApiJson(value: unknown, day?: string): OuraImport | null {
     if (!match) throw new Error(`No Oura readiness found for ${day}`);
     return {
       heart: [],
-      recovery: {
-        source: "oura",
-        readiness: match.score,
-        sleepScore: null,
-        hrvMs: null,
-      },
+      recovery: parseOuraImport({ source: "oura", readiness: match.score }),
     };
   }
 
@@ -163,24 +151,24 @@ export function parseOuraExport(text: string, filename = "", day?: string): Oura
     const json = JSON.parse(trimmed) as unknown;
     const api = parseApiJson(json, day);
     if (api) return api;
-    if (json && typeof json === "object" && "source" in (json as Record<string, unknown>)) {
-      const row = json as Record<string, unknown>;
-      if (row.source !== "oura") throw new Error("Recovery context must come from Oura");
-      return {
-        heart: [],
-        recovery: {
-          source: "oura",
-          readiness: typeof row.readiness === "number" ? row.readiness : null,
-          sleepScore: typeof row.sleepScore === "number" ? row.sleepScore : null,
-          hrvMs: typeof row.hrvMs === "number" ? row.hrvMs : null,
-        },
-      };
+    if (json && typeof json === "object" && "source" in json) {
+      if (day && "day" in json && json.day !== day)
+        throw new Error(`No Oura readiness found for ${day}`);
+      const recovery = parseOuraImport(json);
+      if (recovery.readiness === null && recovery.sleepScore === null && recovery.hrvMs === null) {
+        throw new Error("Oura JSON has no recovery values");
+      }
+      return { heart: [], recovery };
     }
     throw new Error(
       "Oura JSON is not a Varc recovery file or an API v2 heart-rate or readiness document",
     );
   }
-  if (filename.toLowerCase().endsWith(".csv") || trimmed.includes("bpm") || trimmed.includes("score")) {
+  if (
+    filename.toLowerCase().endsWith(".csv") ||
+    trimmed.includes("bpm") ||
+    trimmed.includes("score")
+  ) {
     return parseCsv(trimmed, day);
   }
   throw new Error("Oura file is not CSV or JSON");

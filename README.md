@@ -1,8 +1,17 @@
 # Varc
 
-Varc is a phone-first ski day log and coaching approximation. The live path is a phone browser using Geolocation and DeviceMotion. Varc records or replays a ski session, splits runs and lifts, and shows speed, vertical, distance, a track, friends on the mountain, video coach clips, and the coaching metrics that a phone can match or approximate.
+[Open Varc](https://radfordben.github.io/varc/) to review ski runs, compare turn timing, and choose a drill. The web app works on a phone with no account or paid developer membership.
 
-Varc is not Carv. A phone score is a custom approximation, not Ski:IQ. This build does not claim edge angle, ski-to-ski similarity, or Carv Ski:IQ.
+## Start on iPhone
+
+1. Open the site in Safari. Tap **Share → Add to Home Screen**. Turn on **Open as Web App**, then tap **Add**.
+2. Launch Varc from its icon while connected and wait for **Offline ready**. Tap **Replay sample day** to try it. The **KM / MI** button changes units.
+3. Record your day with Slopes. In the Logbook choose the day, then **… → Export As → GPX File → Raw GPS Data**. Save to Files. Tap **Import Slopes GPX** in Varc.
+4. Choose a run, then **Run replay**. Play at 10×, scrub the route, or step through estimated turns. Use **Log this day** to save the route, effort, and notes. Add optional Watch or Oura exports from **Imports** and save again to retain changes.
+
+The logbook lives in the browser or Home Screen app you used. Site data can be cleared or evicted. **Save session JSON** creates a private backup that includes location, notes, and any imported health data. Choose **Imports → Import session JSON** to restore it. Clips require a separate save.
+
+[Review, screenshots and field checks](docs/iphone-review.md) · [Gear and sensor limits](docs/phone-coaching.md)
 
 ## Run the demo
 
@@ -13,13 +22,13 @@ npm run demo
 npm run dev
 ```
 
-Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone. After the sample day is loaded, open Imports and click **Load sample Apple Health export**, **Load sample Oura heart-rate CSV**, or **Load sample Oura readiness CSV**.
+Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Use **Video → Choose video** to inspect a local clip. After the sample day is loaded, open Imports and click **Load sample Apple Health export**, **Load sample Oura heart-rate CSV**, or **Load sample Oura readiness CSV**.
 
 `npm run demo` prints the sample-day summary in the terminal.
 
 ## GitHub Pages
 
-The project site is `https://radfordben.github.io/varc/`. The Pages build sets Vite `base` to `/varc/` so sample fixtures load under that path. After GitHub Pages is enabled for this repository, a push to `main` publishes the built app.
+The project site is `https://radfordben.github.io/varc/`. The Pages build sets Vite `base` to `/varc/` so sample fixtures load under that path. A push to `main` publishes the built app. When an update is ready, close all Varc windows and reopen the app.
 
 ```bash
 VARC_PAGES=1 npm run build
@@ -27,13 +36,13 @@ VARC_PAGES=1 npm run build
 
 ## Live phone path
 
-On a phone, open the site over HTTPS. Tap **Record session**, grant location and optional motion access, and keep the browser in the foreground with the screen awake. If motion permission is denied, choose **Record with GPS only**. Browser altitude comes from GPS. Session data stays in memory until you save the session JSON. The saved file includes any linked health data and GPS coordinates.
+On a phone, open the site over HTTPS. Tap **Record session**, grant location and optional motion access, and keep the browser in the foreground with the screen awake. If motion permission is denied, choose **Record with GPS only**. Browser altitude comes from GPS. Keep the screen on. Varc periodically saves a GPS-only draft on the device. After an interruption, review the last draft and save or discard it. Browser background capture is unreliable.
 
 **Run coach** estimates turn timing from GPS. With eight or more turns in a run it reports the percentage within 20% of that run’s median duration. Select another run to compare timing. Live recording checks the latest 1,800 fixes every ten seconds. A sustained lift segment after a complete run can show a text drill. Check it only when stopped. GPS quality, terrain and switchbacks can affect these estimates.
 
 **Friends** shares a single point per tap on a local dev or preview server. Everyone on that server can read the point until it is overwritten or the server restarts. This relay has no authentication. Use it only with trusted people on a private network. Pages and static builds show sample friends only. Set `VITE_STATIC=1` if serving a static build at the origin root.
 
-**Video** opens the camera on the filming phone. Record and review on that device. The sample is a playback test, not a technique demonstration.
+**Video** uses the camera without a microphone or opens a local clip. Review at normal, half or quarter speed, and move in 0.1-second steps. The bundled test video is a decoder fixture.
 
 **Imports** keeps heart rate and Watch route samples within the ski session. Dated Oura readiness rows are matched to the start date in the browser’s time zone. These inputs provide context only.
 
@@ -43,9 +52,13 @@ See [device capabilities and test notes](docs/phone-coaching.md).
 
 ```bash
 npm run check
+VARC_PAGES=1 npm run build
+# Optional browser checks require Python Playwright with Chromium installed.
+python scripts/check-offline.py
+python scripts/check-phone.py
 ```
 
-This regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, parse the Oura CSV fixtures, parse the Apple Health export fixture, or keep the honesty labels.
+The first command regenerates the sample fixtures, runs the tests, and fails if the demo replay cannot split the sample day, show friends, find the sample coach clip, parse the Oura CSV fixtures, parse the Apple Health export fixture, or keep the honesty labels.
 
 ## Watch and Oura
 
@@ -61,21 +74,15 @@ Formats that work:
 
 Watch JSON still works. A GPX track can still be imported as a ski track.
 
-Imported files do not change the run score.
+Imported health context does not change the run score. If Apple supplies a ZIP64 archive, extract export.xml for heart rate.
 
 ## Hardware that was not verified
 
 This version was not run on a real iPhone 15 Pro, Apple Watch Ultra 2, or Oura Ring 4. Live Core Motion, the iPhone barometer, Watch sensors, Oura sensors, a live second-phone camera, and live multi-phone location sharing were not measured on those devices.
 
-Cheap boot sensors are out of scope.
+## Measurement limits
 
-## Match, approximate, and out of scope
-
-Match: record a day, split runs and lifts, speed, vertical, distance, top speed, track, friends on the mountain, video coach from a second phone camera, coarse ski detection, end-of-day story.
-
-Approximate: turn count, custom run score, left versus right body turns, G-force, turn radius and corridor, slope pitch, terrain roughness, air events, chairlift tips.
-
-Out of scope: edge angle, edging similarity, parallel skis, Carv Ski:IQ, boot-sensor metric graphs, Turn Monitor, Skills Training, Active Coach.
+GPS can estimate a ski track, run and lift splits, distance, vertical, speed and changes of direction. Turn timing, pitch, radius, corridor, pocket acceleration, terrain roughness and tips are approximations. Compare like recording sources and similar terrain. Varc’s custom score cannot measure ski edge angle, parallel skis, independent boot movement, airtime or Carv Ski:IQ. See the [review](docs/iphone-review.md) before comparing readings.
 
 ## Local Slopes MCP
 

@@ -895,3 +895,182 @@ select {
 .error {
   margin-bottom: 14px;
 }
+header {
+  padding-top: env(safe-area-inset-top);
+}
+#units {
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  padding: 6px 10px;
+  min-width: 46px;
+  min-height: 44px;
+}
+#offline {
+  white-space: nowrap;
+}
+html {
+  scroll-padding-top: 14px;
+}
+#live {
+  font-variant-numeric: tabular-nums;
+  margin: 18px 0;
+}
+.hero #record {
+  background: #002d3999;
+  border-color: #8aabb2;
+  color: white;
+}
+.hero .file {
+  background: var(--yellow);
+  border-color: transparent;
+  color: var(--ink);
+}
+.quick {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.quick button {
+  min-width: 145px;
+}
+.playback {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+#scrub {
+  width: 100%;
+  accent-color: var(--teal);
+  height: 44px;
+  cursor: pointer;
+  margin: 2px 0;
+}
+#readout {
+  font-size: 0.87rem;
+  font-weight: 650;
+  text-align: right;
+}
+#journal label {
+  display: block;
+  margin: 18px 0 6px;
+  font-weight: 750;
+}
+#journal textarea,
+#journal select {
+  font: inherit;
+  border: 1px solid #a2c3c0;
+  color: var(--ink);
+  padding: 12px 14px;
+  border-radius: 10px;
+  width: 100%;
+  max-width: 100%;
+}
+#journal textarea {
+  resize: vertical;
+}
+#result {
+  font-weight: 700;
+  color: var(--teal);
+}
+#next:empty,
+#result:empty {
+  display: none;
+}
+.entry h2 {
+  margin-top: 4px;
+}
+.memo {
+  white-space: pre-wrap;
+  background: var(--paper);
+  padding: 14px;
+  border-radius: 10px;
+}
+.logbook .day {
+  padding-top: 0;
+}
+.rates {
+  justify-content: center;
+}
+a.link {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 700;
+}
+@media (min-width: 681px) and (max-width: 980px) {
+  .device {
+    display: flex;
+  }
+  #offline {
+    display: none;
+  }
+  nav button {
+    gap: 5px;
+    font-size: 0.85rem;
+  }
+  nav {
+    gap: 14px;
+  }
+}
+@media (max-width: 680px) {
+  .panel .rates > * {
+    width: auto;
+    flex: 1;
+    padding: 10px 4px;
+  }
+  .panel .rates select {
+    padding-right: 24px;
+    text-align: center;
+  }
+  .quick {
+    margin-bottom: 16px;
+  }
+  .quick button {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 5px;
+  }
+  .hero h1 {
+    font-size: clamp(2rem, 10.5vw, 3.4rem);
+  }
+  #play-run {
+    padding: 10px 12px;
+  }
+  #readout {
+    font-size: 0.8rem;
+  }
+  select {
+    font-size: 16px;
+  }
+  .sample .row {
+    margin-top: 0;
+  }
+  .split {
+    gap: 4px;
+  }
+}
+@media (max-width: 370px) {
+  .split .icon {
+    display: none;
+  }
+  .device {
+    font-size: 0.7rem;
+  }
+  .rates {
+    gap: 5px;
+  }
+}
+.steps {
+  font-size: 0.87rem;
+  text-align: center;
+  font-weight: 700;
+}
+.steps button {
+  padding: 6px;
+  font-size: 1.25rem;
+  width: 48px;
+  flex-shrink: 0;
+}
+.steps button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

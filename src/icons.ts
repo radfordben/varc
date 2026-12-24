@@ -1,5 +1,7 @@
 // A single stroke weight keeps the navigation and data labels legible on phones.
 const paths = {
+  book: "M12 6Q7 3 2 5v15q5-2 10 0 5-2 10 0V5q-5-2-10 1v14",
+  check: "M3 12l6 6L21 5",
   ski: "M2 19 10 5l4 7 3-5 6 12H2Zm5-8 3 2 2-3",
   friends:
     "M15 21v-2a6 6 0 0 0-12 0v2m18 0v-2a5 5 0 0 0-4-5M9 11a4 4 0 1 0 0-8 4 4 0 1 0 0 8m7-8a4 4 0 0 1 0 8",

@@ -15,6 +15,12 @@ function asNumber(value: unknown, label: string): number {
   return value;
 }
 
+function timestamp(value: unknown, label: string): number {
+  const t = asNumber(value, label);
+  if (!Number.isFinite(new Date(t).getTime())) throw new Error(`Invalid time in ${label}`);
+  return t;
+}
+
 function asString(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new Error(`Expected a string for ${label}`);
@@ -32,10 +38,15 @@ function parseGeoSample(value: unknown, index: number): GeoSample {
     throw new Error(`GPS sample ${index} is not an object`);
   }
   const row = value as Record<string, unknown>;
+  const lat = asNumber(row.lat, `geo[${index}].lat`);
+  const lon = asNumber(row.lon, `geo[${index}].lon`);
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    throw new Error(`GPS sample ${index} has invalid coordinates`);
+  }
   return {
-    t: asNumber(row.t, `geo[${index}].t`),
-    lat: asNumber(row.lat, `geo[${index}].lat`),
-    lon: asNumber(row.lon, `geo[${index}].lon`),
+    t: timestamp(row.t, `geo[${index}].t`),
+    lat,
+    lon,
     altitudeM:
       row.altitudeM === null || row.altitudeM === undefined
         ? null
@@ -54,7 +65,7 @@ function parseMotionSample(value: unknown, index: number): MotionSample {
   }
   const row = value as Record<string, unknown>;
   return {
-    t: asNumber(row.t, `motion[${index}].t`),
+    t: timestamp(row.t, `motion[${index}].t`),
     ax: asNumber(row.ax, `motion[${index}].ax`),
     ay: asNumber(row.ay, `motion[${index}].ay`),
     az: asNumber(row.az, `motion[${index}].az`),
@@ -69,10 +80,16 @@ function parseHeartSample(value: unknown, index: number): HeartSample {
     throw new Error(`Heart sample ${index} is not an object`);
   }
   const row = value as Record<string, unknown>;
-  return {
-    t: asNumber(row.t, `heart[${index}].t`),
-    bpm: asNumber(row.bpm, `heart[${index}].bpm`),
-  };
+  const bpm = asNumber(row.bpm, `heart[${index}].bpm`);
+  if (bpm <= 0) throw new Error(`Heart sample ${index} has an invalid bpm`);
+  return { t: timestamp(row.t, `heart[${index}].t`), bpm };
+}
+
+function optionalScore(value: unknown, label: string): number | null {
+  if (value == null) return null;
+  const score = asNumber(value, label);
+  if (score < 0 || score > 100) throw new Error(`${label} must be between 0 and 100`);
+  return score;
 }
 
 function parseRecovery(value: unknown): RecoveryContext | null {
@@ -86,17 +103,27 @@ function parseRecovery(value: unknown): RecoveryContext | null {
   }
   return {
     source: "oura",
-    readiness:
-      row.readiness === null || row.readiness === undefined
-        ? null
-        : asNumber(row.readiness, "recovery.readiness"),
-    sleepScore:
-      row.sleepScore === null || row.sleepScore === undefined
-        ? null
-        : asNumber(row.sleepScore, "recovery.sleepScore"),
+    readiness: optionalScore(row.readiness, "recovery.readiness"),
+    sleepScore: optionalScore(row.sleepScore, "recovery.sleepScore"),
     hrvMs:
       row.hrvMs === null || row.hrvMs === undefined ? null : asNumber(row.hrvMs, "recovery.hrvMs"),
   };
+}
+
+function orderedGeo(geo: GeoSample[]): GeoSample[] {
+  geo.sort((a, b) => a.t - b.t);
+  return geo.filter((point, i) => {
+    const previous = geo[i - 1];
+    if (!previous || previous.t !== point.t) return true;
+    if (
+      previous.lat !== point.lat ||
+      previous.lon !== point.lon ||
+      previous.altitudeM !== point.altitudeM
+    ) {
+      throw new Error("Conflicting GPS samples share a timestamp. Export a single session.");
+    }
+    return false;
+  });
 }
 
 export function parseSessionInput(value: unknown): SessionInput {
@@ -104,14 +131,14 @@ export function parseSessionInput(value: unknown): SessionInput {
     throw new Error("Session file is not an object");
   }
   const row = value as Record<string, unknown>;
-  const geo = Array.isArray(row.geo) ? row.geo.map(parseGeoSample) : [];
+  const geo = Array.isArray(row.geo) ? orderedGeo(row.geo.map(parseGeoSample)) : [];
   if (geo.length < 2) {
     throw new Error("Session needs at least two GPS samples");
   }
   return {
     id: asString(row.id, "id"),
     name: asString(row.name, "name"),
-    startedAt: asNumber(row.startedAt, "startedAt"),
+    startedAt: timestamp(row.startedAt, "startedAt"),
     geo,
     motion: Array.isArray(row.motion) ? row.motion.map(parseMotionSample) : [],
     heart: Array.isArray(row.heart) ? row.heart.map(parseHeartSample) : [],
@@ -120,19 +147,19 @@ export function parseSessionInput(value: unknown): SessionInput {
   };
 }
 
-/** The browser can display untimed tracks. MCP analysis requires measured
- * times and elevations to avoid reporting synthetic speeds or vertical. */
+/** Browser and MCP analysis request measured times and elevations. */
 export function parseGpx(
   xml: string,
   name = "Imported GPX",
   requireMeasurements = false,
 ): SessionInput {
-  const geo: GeoSample[] = [];
+  let geo: GeoSample[] = [];
   const parser = new SaxesParser({ xmlns: true });
   const path: string[] = [];
   let point: GeoSample | undefined;
   let text = "";
   let gpxNamespace = "";
+  let untimed = 0;
   const invalid = () => {
     throw new Error("Expected a well-formed GPX track");
   };
@@ -173,7 +200,8 @@ export function parseGpx(
     const field = path.pop();
     if (!point) return;
     if (path.length === 4 && field === "time") {
-      point.t = Date.parse(text.trim());
+      const time = text.trim();
+      point.t = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/i.test(time) ? Date.parse(time) : NaN;
       if (!Number.isFinite(point.t)) throw new Error(`GPX point ${geo.length} has an invalid time`);
     }
     if (path.length === 4 && field === "ele" && text.trim() && Number.isFinite(Number(text))) {
@@ -184,17 +212,18 @@ export function parseGpx(
       if (requireMeasurements && (!Number.isFinite(point.t) || point.altitudeM === null)) {
         throw new Error("Use a GPX export with a time and elevation on every track point");
       }
-      if (!Number.isFinite(point.t)) point.t = geo.length * 1000;
+      if (!Number.isFinite(point.t)) {
+        untimed++;
+        point.t = geo.length * 1000;
+      }
       geo.push(point);
       point = undefined;
     }
   });
   parser.write(xml).close();
+  if (untimed > 0 && untimed < geo.length) throw new Error("GPX has missing timestamps");
+  geo = orderedGeo(geo);
   if (geo.length < 2) throw new Error("GPX file needs at least two track points");
-  geo.sort((a, b) => a.t - b.t);
-  if (requireMeasurements && geo.some((p, i) => i > 0 && p.t === geo[i - 1].t)) {
-    throw new Error("GPX has duplicate timestamps. Export a single session with distinct times");
-  }
   return {
     id: `gpx-${geo[0].t}`,
     name,
@@ -215,10 +244,10 @@ export function parseWatchImport(value: unknown): {
     throw new Error("Watch file is not an object");
   }
   const row = value as Record<string, unknown>;
-  return {
-    heart: Array.isArray(row.heart) ? row.heart.map(parseHeartSample) : [],
-    track: Array.isArray(row.track) ? row.track.map(parseGeoSample) : [],
-  };
+  const heart = Array.isArray(row.heart) ? row.heart.map(parseHeartSample) : [];
+  const track = Array.isArray(row.track) ? row.track.map(parseGeoSample) : [];
+  if (!heart.length && !track.length) throw new Error("Watch file has no heart or track samples");
+  return { heart, track };
 }
 
 export function parseOuraImport(value: unknown): RecoveryContext {
