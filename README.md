@@ -13,7 +13,7 @@ npm run demo
 npm run dev
 ```
 
-Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone. After the sample day is loaded, click **Load sample Apple Health export**, **Load sample Oura heart-rate CSV**, or **Load sample Oura readiness CSV**.
+Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Click **Play sample clip** to check video coach without a second phone. After the sample day is loaded, open Imports and click **Load sample Apple Health export**, **Load sample Oura heart-rate CSV**, or **Load sample Oura readiness CSV**.
 
 `npm run demo` prints the sample-day summary in the terminal.
 
@@ -27,9 +27,17 @@ VARC_PAGES=1 npm run build
 
 ## Live phone path
 
-On a phone browser, tap **Record session**. Varc reads Geolocation and DeviceMotion. Tap **Share my location** so another phone on the same Varc server can appear under **Friends on the mountain**. On a second phone, open **Video coach**, then **Open camera**, and film the skier.
+On a phone, open the site over HTTPS. Tap **Record session**, grant location and optional motion access, and keep the browser in the foreground with the screen awake. If motion permission is denied, choose **Record with GPS only**. Browser altitude comes from GPS. Session data stays in memory until you save the session JSON. The saved file includes any linked health data and GPS coordinates.
 
-Browser altitude is GPS altitude. This browser path cannot read the iPhone barometer.
+**Run coach** estimates turn timing from GPS. With eight or more turns in a run it reports the percentage within 20% of that run’s median duration. Select another run to compare timing. Live recording checks the latest 1,800 fixes every ten seconds. A sustained lift segment after a complete run can show a text drill. Check it only when stopped. GPS quality, terrain and switchbacks can affect these estimates.
+
+**Friends** shares a single point per tap on a local dev or preview server. Everyone on that server can read the point until it is overwritten or the server restarts. This relay has no authentication. Use it only with trusted people on a private network. Pages and static builds show sample friends only. Set `VITE_STATIC=1` if serving a static build at the origin root.
+
+**Video** opens the camera on the filming phone. Record and review on that device. The sample is a playback test, not a technique demonstration.
+
+**Imports** keeps heart rate and Watch route samples within the ski session. Dated Oura readiness rows are matched to the start date in the browser’s time zone. These inputs provide context only.
+
+See [device capabilities and test notes](docs/phone-coaching.md).
 
 ## Checks
 

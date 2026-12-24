@@ -1,4 +1,7 @@
-import { analyzeSession, formatMetric } from "./analyze.ts";
+import { duration, escapeHtml, reviewHtml, trackSvg } from "./review.ts";
+import { liftCue } from "./coach.ts";
+import { icon } from "./icons.ts";
+import { analyzeSession } from "./analyze.ts";
 import { parseCrewSnapshot, type CrewMember } from "./crew.ts";
 import type { SessionAnalysis, SessionInput } from "./domain.ts";
 import { parseAppleHealthExport } from "./apple-health.ts";
@@ -9,13 +12,20 @@ import { VideoCoach } from "./video.ts";
 
 const recorder = new SessionRecorder();
 const videoCoach = new VideoCoach();
-const skierId = sessionStorage.getItem("varc-skier-id") ?? crypto.randomUUID();
-sessionStorage.setItem("varc-skier-id", skierId);
+const liveCrewAvailable = import.meta.env.BASE_URL === "/" && import.meta.env.VITE_STATIC !== "1";
+const skierId = crypto.randomUUID();
 
 let analysis: SessionAnalysis | null = null;
 let currentInput: SessionInput | null = null;
 let liveTimer: number | null = null;
-let crewTimer: number | null = null;
+const pages = ["session", "friends", "video", "imports"] as const;
+type Page = (typeof pages)[number];
+let page: Page = "session";
+let reviewing = false;
+let selected = 0;
+let starting = false;
+let lastCheck = 0;
+let lastCue: ReturnType<typeof liftCue> = null;
 let error: string | null = null;
 let friends: CrewMember[] = [];
 let crewNote = "Replay the sample day to place demo friends on the track.";
@@ -40,18 +50,36 @@ function clearErrors(): void {
 
 function stopLiveUpdates(): void {
   if (liveTimer !== null) window.clearInterval(liveTimer);
-  if (crewTimer !== null) window.clearInterval(crewTimer);
+  lastCue = null;
   liveTimer = null;
-  crewTimer = null;
+  lastCheck = 0;
 }
 
 function bringReviewIntoView(): void {
-  app!.querySelector("#review")?.scrollIntoView({ block: "start" });
+  app!.querySelector<HTMLElement>("#review")?.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
 }
 
-function show(input: SessionInput): void {
-  currentInput = input;
-  analysis = analyzeSession(input);
+function show(input: SessionInput, updating = false): void {
+  if (liveTimer !== null || starting) throw new Error("Stop recording before opening a session.");
+  const start = input.geo[0].t;
+  const end = input.geo.at(-1)!.t;
+  const during = (row: { t: number }) => row.t >= start && row.t <= end;
+  const session = {
+    ...input,
+    heart: input.heart.filter(during),
+    watchTrack: input.watchTrack.filter(during),
+  };
+  analysis = analyzeSession(session);
+  currentInput = session;
+  if (!updating) {
+    appleHealthNote = "No Apple Health export loaded.";
+    friends = [];
+    crewNote = "No friends on the map yet.";
+    selected = Math.max(0, analysis.day.runCount - 1);
+  }
+  page = "session";
+  reviewing = true;
   clearErrors();
   render();
   bringReviewIntoView();
@@ -60,6 +88,7 @@ function show(input: SessionInput): void {
 function fail(err: unknown): void {
   error = visibleError(err);
   render();
+  app!.querySelector(".error")?.scrollIntoView({ block: "center" });
 }
 
 async function replaySample(): Promise<void> {
@@ -67,7 +96,7 @@ async function replaySample(): Promise<void> {
   if (!response.ok) throw new Error("Sample day fixture is missing");
   show(parseSessionInput(await response.json()));
   await loadSampleFriends();
-  bringReviewIntoView();
+  if (page === "session" && reviewing) bringReviewIntoView();
 }
 
 async function replayGpx(): Promise<void> {
@@ -75,7 +104,7 @@ async function replayGpx(): Promise<void> {
   if (!response.ok) throw new Error("Sample GPX fixture is missing");
   show(parseGpx(await response.text(), "Sample Slopes GPX"));
   await loadSampleFriends();
-  bringReviewIntoView();
+  if (page === "session" && reviewing) bringReviewIntoView();
 }
 
 async function loadSampleFriends(): Promise<void> {
@@ -87,12 +116,13 @@ async function loadSampleFriends(): Promise<void> {
 }
 
 async function loadSampleClip(): Promise<void> {
+  videoCoach.close();
   videoCoach.loadClip(publicUrl("fixtures/sample-coach.webm"));
   render();
 }
 
 async function shareLocation(): Promise<void> {
-  const point = recorder.snapshot().geo.at(-1) ?? currentInput?.geo.at(-1);
+  const point = liveTimer !== null ? recorder.liveStats().last : currentInput?.geo.at(-1);
   if (!point) throw new Error("Record or replay a session before sharing location");
   const response = await fetch("/api/crew", {
     method: "POST",
@@ -106,41 +136,71 @@ async function shareLocation(): Promise<void> {
     }),
   });
   if (!response.ok) throw new Error("Crew sharing needs the Varc dev or preview server");
-  await refreshCrew();
+  await refreshCrew(true);
 }
 
-async function refreshCrew(): Promise<void> {
+async function refreshCrew(shared = false): Promise<void> {
   const response = await fetch("/api/crew");
-  if (!response.ok) return;
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/json"))
+    throw new Error("Live friends need the Varc dev or preview server.");
   const live = parseCrewSnapshot(await response.json()).friends.filter(
     (friend) => friend.id !== skierId,
   );
-  if (live.length > 0) {
-    friends = live;
-    crewNote = "Live friends from phones sharing location on this Varc server.";
-    render();
-  }
+  friends = live;
+  crewNote =
+    (shared ? "Shared one location point. " : "") +
+    (live.length
+      ? "Last shared locations on this Varc server."
+      : "No other phones have shared a location yet.");
+  clearErrors();
+  render();
 }
 
-async function startRecord(): Promise<void> {
+function updateLive(): void {
+  if (liveTimer === null) return;
+  const { points, samples, startedAt } = recorder.liveStats();
+  const now = Date.now();
+  const status = app!.querySelector("#live");
+  if (status)
+    status.textContent =
+      duration((now - startedAt) / 1000) +
+      " · " +
+      points +
+      " GPS points · " +
+      samples +
+      " motion samples";
+  if (now - lastCheck >= 10000) {
+    lastCheck = now;
+    lastCue = liftCue(recorder.recentTrack());
+  }
+  const cue = app!.querySelector("#cue");
+  if (cue) cue.textContent = lastCue ? `On the lift · ${lastCue.percent}% rhythm. ${lastCue.drill}` : "";
+}
+
+async function startRecord(gpsOnly = false): Promise<void> {
+  if (starting || liveTimer !== null) return;
+  starting = true;
   try {
     clearErrors();
-    await recorder.start(() => {
-      if (recorder.snapshot().phase !== "recording") stopLiveUpdates();
+    const ready = recorder.start(() => {
+      stopLiveUpdates();
+      page = "session";
+      reviewing = false;
       render();
-    });
-    if (recorder.snapshot().phase === "recording") {
-      liveTimer = window.setInterval(() => {
-        render();
-        void shareLocation().catch(() => undefined);
-      }, 1000);
-      crewTimer = window.setInterval(() => {
-        void refreshCrew();
-      }, 2000);
-    }
+    }, gpsOnly);
     render();
+    await ready;
+    if (recorder.liveStats().phase === "recording") {
+      liveTimer = window.setInterval(updateLive, 1000);
+      friends = [];
+      crewNote = "Share a point to see other phones on this server.";
+    }
   } catch (err) {
-    fail(err);
+    recorder.abort();
+    error = visibleError(err);
+  } finally {
+    starting = false;
+    render();
   }
 }
 
@@ -156,13 +216,8 @@ function stopRecord(): void {
 async function openCamera(): Promise<void> {
   try {
     await videoCoach.openCamera();
+    if (page !== "video") videoCoach.close();
     render();
-    const preview = app!.querySelector<HTMLVideoElement>("#camera-preview");
-    const stream = videoCoach.streamHandle();
-    if (preview && stream) {
-      preview.srcObject = stream;
-      await preview.play();
-    }
   } catch (err) {
     fail(err);
   }
@@ -172,9 +227,6 @@ function startClip(): void {
   try {
     videoCoach.startRecording();
     render();
-    const preview = app!.querySelector<HTMLVideoElement>("#camera-preview");
-    const stream = videoCoach.streamHandle();
-    if (preview && stream) preview.srcObject = stream;
   } catch (err) {
     fail(err);
   }
@@ -194,11 +246,13 @@ function applyOuraExport(text: string, filename: string): void {
   if (!currentInput) {
     throw new Error("Replay or import a ski session before adding Oura context");
   }
-  const imported = parseOuraExport(text, filename);
+  const date = new Date(currentInput.geo[0].t);
+  const day = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const imported = parseOuraExport(text, filename, day);
   const merged: SessionInput = { ...currentInput };
   if (imported.heart.length > 0) merged.heart = imported.heart;
   if (imported.recovery) merged.recovery = imported.recovery;
-  show(merged);
+  show(merged, true);
 }
 
 async function loadSampleOura(path: string): Promise<void> {
@@ -211,13 +265,16 @@ async function applyAppleHealth(bytes: Uint8Array, filename: string): Promise<vo
   if (!currentInput) {
     throw new Error("Replay or import a ski session before adding Watch, Apple Health, or Oura context");
   }
+  const target = currentInput;
   const imported = await parseAppleHealthExport(bytes, filename);
+  if (currentInput !== target)
+    throw new Error("The ski session changed. Please load that export again.");
   const merged: SessionInput = { ...currentInput };
   if (imported.heart.length > 0) merged.heart = imported.heart;
   if (imported.track.length > 0) merged.watchTrack = imported.track;
   const missing = imported.unread.length > 0 ? ` ${imported.unread.join(" ")}` : "";
   appleHealthNote = `Loaded ${filename}. XML files: ${imported.xmlFiles.join(", ") || "none"}. Heart-rate samples: ${imported.heart.length}. GPX route points: ${imported.track.length}.${missing}`;
-  show(merged);
+  show(merged, true);
 }
 
 async function loadSampleAppleHealth(): Promise<void> {
@@ -253,13 +310,15 @@ async function onFile(
       return;
     }
     if (!currentInput) {
-      throw new Error("Replay or import a ski session before adding Watch, Apple Health, or Oura context");
+      throw new Error(
+        "Replay or import a ski session before adding Watch, Apple Health, or Oura context",
+      );
     }
     const merged: SessionInput = { ...currentInput };
     const watch = parseWatchImport(json);
     merged.heart = watch.heart;
     merged.watchTrack = watch.track;
-    show(merged);
+    show(merged, true);
   } catch (err) {
     fail(err);
   } finally {
@@ -267,140 +326,210 @@ async function onFile(
   }
 }
 
-function trackSvg(current: SessionAnalysis, crew: CrewMember[]): string {
-  const lats = [...current.points.map((point) => point.lat), ...crew.map((friend) => friend.lat)];
-  const lons = [...current.points.map((point) => point.lon), ...crew.map((friend) => friend.lon)];
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const minLon = Math.min(...lons);
-  const maxLon = Math.max(...lons);
-  const pad = 16;
-  const w = 640;
-  const h = 280;
-  const x = (lon: number) =>
-    pad + ((lon - minLon) / Math.max(0.00001, maxLon - minLon)) * (w - pad * 2);
-  const y = (lat: number) =>
-    pad + (1 - (lat - minLat) / Math.max(0.00001, maxLat - minLat)) * (h - pad * 2);
-  const paths: string[] = [];
-  let currentKind = current.points[0]?.kind ?? "idle";
-  let d = `M ${x(current.points[0].lon)} ${y(current.points[0].lat)}`;
-  for (let i = 1; i < current.points.length; i += 1) {
-    const point = current.points[i];
-    if (point.kind !== currentKind) {
-      paths.push(
-        `<path d="${d}" fill="none" stroke="${stroke(currentKind)}" stroke-width="3" />`,
-      );
-      currentKind = point.kind;
-      d = `M ${x(current.points[i - 1].lon)} ${y(current.points[i - 1].lat)}`;
-    }
-    d += ` L ${x(point.lon)} ${y(point.lat)}`;
-  }
-  paths.push(`<path d="${d}" fill="none" stroke="${stroke(currentKind)}" stroke-width="3" />`);
-  const marks = crew
-    .map(
-      (friend) =>
-        `<g><circle cx="${x(friend.lon)}" cy="${y(friend.lat)}" r="6" fill="#2f6f8f" /><text x="${x(friend.lon) + 8}" y="${y(friend.lat) - 8}" font-size="12" fill="#1c2421">${friend.name}</text></g>`,
-    )
-    .join("");
-  return `<svg class="track" viewBox="0 0 ${w} ${h}" role="img" aria-label="Ski track with friends">${paths.join("")}${marks}</svg>`;
+function fileControl(id: string, label: string, accept: string) {
+  return `<label class="button file">${icon("import")}${label}<input type="file" id="${id}" accept="${accept}" aria-label="${label}"/></label>`;
 }
+const gpx = fileControl("gpx", "Import Slopes GPX", ".gpx,application/gpx+xml,text/xml");
 
-function stroke(kind: string): string {
-  if (kind === "run") return "#1f4d3a";
-  if (kind === "lift") return "#8a5a12";
-  return "#8a938c";
-}
-
-function render(): void {
-  const snap = recorder.snapshot();
-  const video = videoCoach.snapshot();
-  const recording = snap.phase === "recording";
-  app!.innerHTML = `
-    <h1>Varc</h1>
-    <p class="muted">Phone ski day log and coaching approximation.</p>
-    <div class="banner">
-      <b>Custom approximation, not Ski:IQ.</b>
-      Varc does not claim edge angle, ski-to-ski similarity, or Carv Ski:IQ.
-      Those need boot sensors and Carv's model. Cheap boot sensors are out of scope for this version.
-    </div>
-    <div class="card">
-      <h2>Record on this phone</h2>
-      <p>The live path is this phone browser. Varc reads Geolocation and DeviceMotion. Keep the phone in a pocket and tap Record.</p>
-      <div class="row">
+function homeHtml() {
+  const recording = liveTimer !== null;
+  return `
+    <section class="hero">
+      <div class="copy">
+        <div class="overline">${recording ? "Recording" : "Phone ski coach"}</div>
+        <h1>${recording ? "On the snow" : "Ready to ski?"}</h1>
+        <p>${
+          recording
+            ? "Keep Varc open and the screen awake. Check your feedback when stopped."
+            : "Track your runs, review your turns and get a drill for the next descent."
+        }</p>
         ${
           recording
-            ? `<button id="stop">Stop recording</button>`
-            : `<button id="record">Record session</button>`
+            ? '<p id="live"></p><button id="stop">Stop recording</button>'
+            : `<div class="row"><button id="record" ${starting ? "disabled" : ""}>${icon("record")}${starting ? "Starting…" : "Record session"}</button>${gpx}</div>`
         }
-        <button class="secondary" id="share">Share my location</button>
-        <button class="ghost" id="demo">Replay sample day</button>
-        <button class="ghost" id="gpx-demo">Replay sample GPX</button>
       </div>
-      <p class="muted">Browser altitude is GPS altitude, not the iPhone barometer. Replay stays available so the demo can run without a ski day.</p>
-      <div class="row">
-        <label class="ghost">Import Slopes GPX <input id="gpx" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden /></label>
-        <label class="ghost">Import session JSON <input id="session" type="file" accept="application/json" hidden /></label>
-        <label class="ghost">Add Watch JSON <input id="watch" type="file" accept="application/json" hidden /></label>
-        <label class="ghost">Add Apple Health export <input id="apple" type="file" accept=".zip,.xml,application/zip,text/xml" hidden /></label>
-        <label class="ghost">Add Oura CSV or JSON <input id="oura" type="file" accept=".csv,text/csv,application/json" hidden /></label>
-      </div>
-      ${recording ? `<p>Recording. GPS points: ${snap.geo.length}. Motion samples: ${snap.motion.length}.</p>` : ""}
-      ${error ? `<p class="error">${error}</p>` : ""}
-      ${snap.error ? `<p class="error">${snap.error}</p>` : ""}
-    </div>
-    <div class="card">
-      <h2>Friends on the mountain</h2>
-      <p class="muted">${crewNote}</p>
-      <div class="row">
-        <button class="secondary" id="sample-crew">Show sample friends</button>
-        <button class="ghost" id="refresh-crew">Refresh live friends</button>
-      </div>
-      ${
-        friends.length
-          ? friends.map((friend) => `<div class="segment"><span>${friend.name}</span><span>${friend.lat.toFixed(5)}, ${friend.lon.toFixed(5)}</span></div>`).join("")
-          : "<p>No friends on the map yet.</p>"
-      }
-    </div>
-    <div class="card">
-      <h2>Video coach</h2>
-      <p>A second phone films the skier. Open the camera on that phone, record a clip, then review it here. This is not a Carv sensor score.</p>
-      <div class="row">
-        <button id="open-camera">Open camera</button>
-        ${video.phase === "preview" ? `<button class="secondary" id="start-clip">Start clip</button>` : ""}
-        ${video.phase === "recording" ? `<button id="stop-clip">Stop clip</button>` : ""}
-        <button class="ghost" id="sample-clip">Play sample clip</button>
-      </div>
-      ${
-        video.phase === "preview" || video.phase === "recording"
-          ? `<video id="camera-preview" class="clip" autoplay muted playsinline></video>`
-          : ""
-      }
-      ${video.clipUrl ? `<video class="clip" src="${video.clipUrl}" controls playsinline></video>` : ""}
-    </div>
-    ${analysis ? reviewHtml(analysis) : `<div class="card"><p>Record on this phone, or replay the sample day to verify Varc without a live ski day.</p></div>`}
-    <div class="card">
-      <h2>Watch and Oura</h2>
-      <p>This phone browser cannot read the Apple Watch Ultra 2 or the Oura Ring 4. It cannot read Watch live GPS, Watch altitude, Watch wrist motion, Watch heart rate, Oura live accelerometer, Oura heart rate, or Oura ski-day detection. Varc does not stream Watch or Oura data.</p>
-      <p>Slopes GPX is the documented ski-track export. Oura documents a Membership Hub CSV export, with fields from the Oura API v2 heart-rate and readiness models. Apple documents Export All Health Data as XML. This import accepts that XML, or a zip that contains the XML. A published Apple Health export names heart-rate records as Record type HKQuantityTypeIdentifierHeartRate, with startDate and value, and names a workout route as WorkoutRoute with FileReference path. Varc reads those fields. Watch JSON still works. Varc does not stream Watch or Oura data. Imported files do not change the run score.</p>
-      <p>${appleHealthNote}</p>
-      <div class="row">
-        <button class="ghost" id="sample-apple-health">Load sample Apple Health export</button>
-        <button class="ghost" id="sample-oura-hr">Load sample Oura heart-rate CSV</button>
-        <button class="ghost" id="sample-oura-ready">Load sample Oura readiness CSV</button>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Not verified on hardware</h2>
-      <p>This build was not run on a real iPhone 15 Pro, Apple Watch Ultra 2, or Oura Ring 4. Live Core Motion, the phone barometer, Watch sensors, and Oura sensors were not measured on those devices. The demo path replays a sample track, sample friends, and a sample coach clip.</p>
-    </div>
-  `;
+    </section>
+    ${
+      recording
+        ? '<p class="tip" id="cue" role="status"></p>'
+        : `
+      ${analysis ? `<button class="link" id="resume">Back to ${escapeHtml(analysis.inputName)}</button>` : ""}
+      <section class="sample panel">
+        <div class="sample-art" aria-hidden="true">
+          <svg viewBox="0 0 104 70" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path fill="#cceae6" d="M0 60 25 22 36 37 55 6 70 32 80 20 104 60Z"/>
+            <path stroke="#047e7a" stroke-width="3" d="M6 58 25 27 33 40M24 58 55 9 86 58M75 39 81 29 99 58M44 27l8 4 6-6 9 4"/>
+            <path stroke="#073947" stroke-width="3" d="M5 59h94M63 59l-7-7 11-6-13-6 4-6"/>
+            <circle cx="22" cy="13" r="8" fill="#ffbf14"/>
+          </svg>
+        </div>
+        <div><h2>Sample ski day</h2><p class="muted">2 runs · 2 lifts · 3.59 km</p></div>
+        <div class="row"><button id="demo">${icon("play")}Replay sample day</button>
+        <button class="link" id="gpx-demo">Replay sample GPX</button></div>
+      </section>`
+    }
+    <details class="about"><summary>${icon("info")}How Varc works</summary>
+      <p>Varc uses Geolocation and DeviceMotion in your phone browser. Allow access and keep the page visible and the screen awake. Browser altitude comes from GPS. Recording does not share your location automatically.</p>
+      <p>Check your coach when stopped. GPS turns are estimates. Varc cannot measure edge angle, ski-to-ski similarity or Carv Ski:IQ. Custom approximation, not Ski:IQ.</p>
+      <p>This build has not been field-tested on iPhone 15 Pro, Apple Watch Ultra 2 or Oura Ring 4. Save a session before closing this page.</p>
+    </details>`;
+}
 
+function friendsHtml() {
+  return `<div class="overline">Crew</div><h1>Friends on the mountain</h1>
+    <section class="panel"><h2>Shared locations</h2><p>${escapeHtml(crewNote)}</p>
+    ${analysis && liveTimer === null ? trackSvg(analysis.points, friends) : ""}
+    ${friends.map((f) => `<div class="metric spread"><b>${escapeHtml(f.name)}</b><span>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</span></div>`).join("")}
+    <div class="row"><button id="sample-crew">Show sample friends</button>${liveCrewAvailable ? '<button class="outline" id="refresh-crew">Refresh live friends</button>' : ""}</div></section>
+    ${
+      liveCrewAvailable
+        ? `<section class="panel"><h2>Share a point</h2><p>Send your latest GPS point from the recording or loaded session once. Anyone on this Varc dev or preview server can see it until replaced or the server restarts. </p>
+    <button id="share">${icon("gps")}Share my location</button></section>`
+        : "<p>Live sharing needs the Varc dev or preview server. This site shows sample friends only.</p>"
+    }`;
+}
+
+function videoHtml() {
+  const { phase, clipUrl } = videoCoach.snapshot();
+  return `<div class="overline">Technique</div><h1>Video coach</h1>
+    <section class="panel"><h2>Review a clip</h2>
+    <p>Have a friend record you on their phone, then watch together on that device. Look for a consistent tempo between turns.</p>
+    <div class="row">${
+      phase === "preview"
+        ? '<button id="start-clip">Start clip</button><button class="outline" id="close-camera">Close camera</button>'
+        : phase === "recording"
+          ? '<button id="stop-clip">Stop clip</button>'
+          : `<button id="open-camera">${icon("video")}Open camera</button><button class="outline" id="sample-clip">${icon("play")}Play sample clip</button>`
+    }</div>
+    ${
+      phase === "preview" || phase === "recording"
+        ? '<video id="camera-preview" autoplay muted playsinline></video>'
+        : clipUrl
+          ? `<video id="clip" src="${escapeHtml(clipUrl)}" controls playsinline muted></video>`
+          : ""
+    }
+    ${clipUrl && !clipUrl.startsWith("blob:") ? '<p class="muted">Sample playback check · solid color test clip</p>' : ""}
+    </section>`;
+}
+
+function importsHtml() {
+  if (liveTimer !== null || starting)
+    return "<h1>Imports</h1><p>Stop recording before opening another session.</p>";
+  return `<div class="overline">Files on this device</div><h1>Imports</h1>
+    <section class="panel"><h2>Ski session</h2>
+      <p>In your Slopes Logbook, choose a day, then … → Export As → GPX File → Raw GPS Data.</p>
+      <div class="row">${gpx}${fileControl("session", "Import session JSON", "application/json,.json")}</div>
+    </section>
+    <div class="columns"><section class="panel"><h2>Apple Health</h2>
+      <p>Use Export All Health Data to add heart rate and workout routes. Choose ZIP for the linked GPX files or XML for heart rate alone.</p>
+      <div class="row">${fileControl("apple", "Add Apple Health export", ".zip,.xml,application/zip,text/xml")}${fileControl("watch", "Add Watch JSON", "application/json,.json")}</div>
+      <p class="muted">${escapeHtml(appleHealthNote)}</p>
+      <button class="link" id="sample-apple-health">Load sample Apple Health export</button>
+      <details><summary>Supported fields</summary><p>Varc reads HKQuantityTypeIdentifierHeartRate records with startDate and value, plus a WorkoutRoute with a FileReference path.</p></details>
+    </section>
+    <section class="panel"><h2>Oura</h2><p>Add heart rate or readiness from a Membership Hub CSV or Oura API v2 JSON file. Readiness matches the ski date in this device’s time zone.</p>
+      ${fileControl("oura", "Add Oura CSV or JSON", ".csv,text/csv,application/json,.json")}
+      <button class="link" id="sample-oura-hr">Load sample Oura heart-rate CSV</button>
+      <button class="link" id="sample-oura-ready">Load sample Oura readiness CSV</button>
+    </section></div>
+    <p class="muted">Load a ski session first. Health files stay in the browser and do not affect your score. Varc cannot read the Apple Watch Ultra 2 or the Oura Ring 4 directly and does not stream Watch or Oura data.</p>`;
+}
+
+function render() {
+  const recordingError = recorder.liveStats().error;
+  const video = videoCoach.snapshot();
+  const labels = { session: "Session", friends: "Friends", video: "Video", imports: "Imports" };
+  const symbols = { session: "ski", friends: "friends", video: "video", imports: "import" } as const;
+  const review = page === "session" && reviewing && analysis;
+  const message = error || recordingError;
+  app!.innerHTML = `<header><div class="wrap">
+    <button class="brand" data-page="session" aria-label="Varc home"><img src="${publicUrl("varc.svg")}" alt=""/>Varc</button>
+    <nav aria-label="Main">${pages.map((p) => `<button data-page="${p}" ${p === page ? 'aria-current="page"' : ""}>${icon(symbols[p])}${labels[p]}</button>`).join("")}</nav>
+    <span class="device">${icon("gps")}${liveTimer !== null ? "Recording" : "Phone GPS"}</span>
+    </div></header>
+    <main class="wrap ${review ? "review" : page}">
+    ${
+      message
+        ? `<div class="error" role="alert">${escapeHtml(message)}
+      ${
+        page === "session" && !reviewing && liveTimer === null && /motion|sensor/i.test(message)
+          ? '<button id="gps-only">Record with GPS only</button>'
+          : ""
+      }</div>`
+        : ""
+    }
+    ${
+      review
+        ? reviewHtml(review, selected, friends)
+        : page === "session"
+          ? homeHtml()
+          : page === "friends"
+            ? friendsHtml()
+            : page === "video"
+              ? videoHtml()
+              : importsHtml()
+    }
+    </main>`;
+  updateLive();
+  app!.querySelectorAll<HTMLButtonElement>("[data-page]").forEach((button) => {
+    button.onclick = () => {
+      if (video.phase === "recording") {
+        fail("Stop the clip before leaving Video coach.");
+        return;
+      }
+      if (video.phase === "preview") videoCoach.close();
+      if (button.classList.contains("brand")) reviewing = false;
+      page = button.dataset.page as Page;
+      clearErrors();
+      render();
+      window.scrollTo(0, 0);
+    };
+  });
+  app!.querySelector("#new")?.addEventListener("click", () => {
+    reviewing = false;
+    render();
+    window.scrollTo(0, 0);
+  });
+  app!.querySelector("#resume")?.addEventListener("click", () => {
+    reviewing = true;
+    render();
+    bringReviewIntoView();
+  });
+  app!.querySelector("#save")?.addEventListener("click", () => {
+    const link = document.createElement("a");
+    link.download = "varc-session.json";
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(currentInput)], { type: "application/json" }),
+    );
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  app!.querySelector("#close-camera")?.addEventListener("click", () => {
+    videoCoach.close();
+    render();
+  });
+  app!.querySelector("#run-select")?.addEventListener("change", (event) => {
+    selected = Number((event.target as HTMLSelectElement).value);
+    render();
+    app!.querySelector<HTMLSelectElement>("#run-select")?.focus({ preventScroll: true });
+  });
+  app!.querySelectorAll<HTMLButtonElement>("[data-run]").forEach((button) => {
+    button.onclick = () => {
+      selected = Number(button.dataset.run);
+      render();
+      app!.querySelector(".coach")?.scrollIntoView({ block: "nearest" });
+    };
+  });
+  const preview = app!.querySelector<HTMLVideoElement>("#camera-preview");
+  if (preview) preview.srcObject = videoCoach.streamHandle();
   app!.querySelector("#demo")?.addEventListener("click", () => {
     void replaySample().catch(fail);
   });
   app!.querySelector("#gpx-demo")?.addEventListener("click", () => {
     void replayGpx().catch(fail);
   });
+  app!.querySelector("#gps-only")?.addEventListener("click", () => void startRecord(true));
   app!.querySelector("#record")?.addEventListener("click", () => void startRecord());
   app!.querySelector("#stop")?.addEventListener("click", stopRecord);
   app!.querySelector("#share")?.addEventListener("click", () => {
@@ -416,7 +545,9 @@ function render(): void {
   app!.querySelector("#start-clip")?.addEventListener("click", startClip);
   app!.querySelector("#stop-clip")?.addEventListener("click", () => void stopClip());
   app!.querySelector("#sample-clip")?.addEventListener("click", () => {
-    void loadSampleClip().catch(fail);
+    void loadSampleClip()
+      .then(() => app!.querySelector<HTMLVideoElement>("#clip")?.play())
+      .catch(fail);
   });
   app!.querySelector("#sample-apple-health")?.addEventListener("click", () => {
     void loadSampleAppleHealth().catch(fail);
@@ -434,70 +565,9 @@ function render(): void {
   bindFile("#oura", "oura");
 }
 
-function bindFile(
-  selector: string,
-  kind: "gpx" | "session" | "watch" | "oura" | "apple",
-): void {
+function bindFile(selector: string, kind: "gpx" | "session" | "watch" | "oura" | "apple"): void {
   const input = app!.querySelector<HTMLInputElement>(selector);
-  const label = input?.parentElement;
-  label?.addEventListener("click", () => input?.click());
   input?.addEventListener("change", (event) => void onFile(event, kind));
-}
-
-function reviewHtml(current: SessionAnalysis): string {
-  const kmh = (current.day.topSpeedMps * 3.6).toFixed(1);
-  const score = current.score.ready ? `${current.score.value}` : `needs ${8} turns`;
-  return `
-    <div class="card" id="review">
-      <h2>${current.inputName}</h2>
-      <p>${current.story}</p>
-      <div class="stats">
-        <div class="stat"><span class="tag">Runs</span><b>${current.day.runCount}</b></div>
-        <div class="stat"><span class="tag">Lifts</span><b>${current.day.liftCount}</b></div>
-        <div class="stat"><span class="tag">Distance</span><b>${(current.day.distanceM / 1000).toFixed(2)} km</b></div>
-        <div class="stat"><span class="tag">Vertical</span><b>${Math.round(current.day.verticalM)} m</b></div>
-        <div class="stat"><span class="tag">Top speed</span><b>${kmh} km/h</b></div>
-        <div class="stat"><span class="tag">${current.score.name}</span><b>${score}</b><span class="muted">${current.score.disclaimer}</span></div>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Track</h2>
-      <p class="muted">Green is a ski run. Brown is a lift. Blue marks are friends. Altitude source: ${current.altitudeSource}.</p>
-      ${trackSvg(current, friends)}
-    </div>
-    <div class="card">
-      <h2>Runs and lifts</h2>
-      ${current.segments
-        .filter((segment) => segment.kind !== "idle")
-        .map(
-          (segment) =>
-            `<div class="segment ${segment.kind}"><span>${segment.kind}</span><span>${Math.round(segment.durationS)} s · ${(segment.distanceM / 1000).toFixed(2)} km · ${Math.round(segment.verticalM)} m</span></div>`,
-        )
-        .join("")}
-    </div>
-    <div class="card">
-      <h2>Coaching metrics</h2>
-      ${current.metrics
-        .map(
-          (metric) =>
-            `<div class="metric"><div><b>${metric.label}</b><div class="muted">${metric.note}</div></div><div>${formatMetric(metric)}<div class="tag">${metric.fidelity}</div></div></div>`,
-        )
-        .join("")}
-    </div>
-    <div class="card">
-      <h2>Chairlift tip</h2>
-      <p>${current.chairliftTip ?? "No tip until a run is detected."}</p>
-    </div>
-    <div class="card">
-      <h2>Optional context</h2>
-      <p>Heart rate: ${current.heartAvgBpm ? `${Math.round(current.heartAvgBpm)} avg, ${current.heartMaxBpm} max` : "not loaded"}. Watch track: ${current.watchTrackPresent ? "present" : "not loaded"}.</p>
-      <p>Oura recovery: ${
-        current.recovery
-          ? `readiness ${current.recovery.readiness ?? "n/a"}, sleep ${current.recovery.sleepScore ?? "n/a"}, HRV ${current.recovery.hrvMs ?? "n/a"} ms`
-          : "not loaded"
-      }. Recovery does not change the run score.</p>
-    </div>
-  `;
 }
 
 render();
