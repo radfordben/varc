@@ -1,13 +1,15 @@
 # Varc
 
-[Open Varc](https://radfordben.github.io/varc/) to review ski runs, compare turn timing, and choose a drill. The web app works on a phone with no account or paid developer membership.
+[Open Varc](https://www.benradford.xyz/varc/) to review ski runs, compare turn timing, and choose a drill. The web app works on a phone with no account or paid developer membership.
 
 ## Start on iPhone
 
 1. Open the site in Safari. Tap **Share → Add to Home Screen**. Turn on **Open as Web App**, then tap **Add**.
 2. Launch Varc from its icon while connected and wait for **Offline ready**. Tap **Replay sample day** to try it. The **KM / MI** button changes units.
 3. Record your day with Slopes. In the Logbook choose the day, then **… → Export As → GPX File → Raw GPS Data**. Save to Files. Tap **Import Slopes GPX** in Varc.
-4. Choose a run, then **Run replay**. Play at 10×, scrub the route, or step through estimated turns. Use **Log this day** to save the route, effort, and notes. Add optional Watch or Oura exports from **Imports** and save again to retain changes.
+4. **Coach** opens on your last run. Keep **Auto** or choose **Rhythm**, **Left / right** or **Turn shape**. Tap **Listen** to hear the drill. Drag across the chart and tap **Replay turn** for the corresponding section of track.
+5. **Replay** lets you step between turns, scrub the elevation profile or play at 10×. **Follow skier** zooms in. Use **Day log** to save the session, focus, effort and notes. Add Watch or Oura exports in **Imports**, then save the updated day.
+6. To start with the Watch alone, tap **Apple Watch workout → Choose Health ZIP** and pick a workout with a route. A Watch JSON file with a track also works. If the workout has no exported route, use Slopes GPX.
 
 The logbook lives in the browser or Home Screen app you used. Site data can be cleared or evicted. **Save session JSON** creates a private backup that includes location, notes, and any imported health data. Choose **Imports → Import session JSON** to restore it. Clips require a separate save.
 
@@ -22,13 +24,13 @@ npm run demo
 npm run dev
 ```
 
-Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Use **Video → Choose video** to inspect a local clip. After the sample day is loaded, open Imports and click **Load sample Apple Health export**, **Load sample Oura heart-rate CSV**, or **Load sample Oura readiness CSV**.
+Open the local URL from `npm run dev`. Click **Replay sample day** to verify without a ski day. That path loads the sample track, sample friends, and the same analysis used for a live recording. Use **Video → Choose video** to inspect a local clip. After the sample day is loaded, open Imports and click **Load sample Apple Health export**, **Load sample Oura heart rate**, or **Load sample Oura readiness**.
 
 `npm run demo` prints the sample-day summary in the terminal.
 
 ## GitHub Pages
 
-The project site is `https://radfordben.github.io/varc/`. The Pages build sets Vite `base` to `/varc/` so sample fixtures load under that path. A push to `main` publishes the built app. When an update is ready, close all Varc windows and reopen the app.
+The project site is [Varc](https://www.benradford.xyz/varc/). The Pages build sets Vite `base` to `/varc/` so sample fixtures load under that path. A push to `main` publishes the built app. When an update is ready, close all Varc windows and reopen the app.
 
 ```bash
 VARC_PAGES=1 npm run build
@@ -38,11 +40,13 @@ VARC_PAGES=1 npm run build
 
 On a phone, open the site over HTTPS. Tap **Record session**, grant location and optional motion access, and keep the browser in the foreground with the screen awake. If motion permission is denied, choose **Record with GPS only**. Browser altitude comes from GPS. Keep the screen on. Varc periodically saves a GPS-only draft on the device. After an interruption, review the last draft and save or discard it. Browser background capture is unreliable.
 
-**Run coach** estimates turn timing from GPS. With eight or more turns in a run it reports the percentage within 20% of that run’s median duration. Select another run to compare timing. Live recording checks the latest 1,800 fixes every ten seconds. A sustained lift segment after a complete run can show a text drill. Check it only when stopped. GPS quality, terrain and switchbacks can affect these estimates.
+**Pause** stops GPS and motion capture. **Resume** starts a new section so the gap adds no distance. The clock shows elapsed time including pauses. The phone checks the latest 1,800 fixes for a lift roughly every ten seconds. Choose **Speak drills on lifts** while stopped to hear a preview. After an eligible run and a sustained lift, Varc shows a drill and tries to play it once. Keep the app visible. Browser playback permissions, reception and GPS quality can affect this feature.
+
+**Coach** offers one drill at a time. Rhythm is the share of estimated turns within 20% of the run’s median duration. The other two focuses check linked turn times and changes in heading. The 75% target is a practice goal. See [how the measurements work](docs/iphone-review.md#how-to-interpret-the-numbers). A local rhythm trend appears after two saved sessions with enough turns. Sample days stay out of totals.
 
 **Friends** shares a single point per tap on a local dev or preview server. Everyone on that server can read the point until it is overwritten or the server restarts. This relay has no authentication. Use it only with trusted people on a private network. Pages and static builds show sample friends only. Set `VITE_STATIC=1` if serving a static build at the origin root.
 
-**Video** uses the camera without a microphone or opens a local clip. Review at normal, half or quarter speed, and move in 0.1-second steps. The bundled test video is a decoder fixture.
+**Video** uses the camera without a microphone or opens a local clip. Review at normal, half or quarter speed, and move in 0.1-second steps. Choose **Set start**, move ahead, then **Set end** to repeat a section. Tap **Clear** to release the loop. The bundled test video is a decoder fixture.
 
 **Imports** keeps heart rate and Watch route samples within the ski session. Dated Oura readiness rows are matched to the start date in the browser’s time zone. These inputs provide context only.
 

@@ -38,25 +38,25 @@
   <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:03:30 +0000" startDate="2026-01-15 16:03:30 +0000" endDate="2026-01-15 16:03:30 +0000" value="98">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:04:00 +0000" startDate="2026-01-15 16:04:00 +0000" endDate="2026-01-15 16:04:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:04:00 +0000" startDate="2026-01-15 16:04:00 +0000" endDate="2026-01-15 16:04:00 +0000" value="140">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:04:30 +0000" startDate="2026-01-15 16:04:30 +0000" endDate="2026-01-15 16:04:30 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:04:30 +0000" startDate="2026-01-15 16:04:30 +0000" endDate="2026-01-15 16:04:30 +0000" value="137">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:05:00 +0000" startDate="2026-01-15 16:05:00 +0000" endDate="2026-01-15 16:05:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:05:00 +0000" startDate="2026-01-15 16:05:00 +0000" endDate="2026-01-15 16:05:00 +0000" value="140">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:05:30 +0000" startDate="2026-01-15 16:05:30 +0000" endDate="2026-01-15 16:05:30 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:05:30 +0000" startDate="2026-01-15 16:05:30 +0000" endDate="2026-01-15 16:05:30 +0000" value="149">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:06:00 +0000" startDate="2026-01-15 16:06:00 +0000" endDate="2026-01-15 16:06:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:06:00 +0000" startDate="2026-01-15 16:06:00 +0000" endDate="2026-01-15 16:06:00 +0000" value="145">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
   <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:06:30 +0000" startDate="2026-01-15 16:06:30 +0000" endDate="2026-01-15 16:06:30 +0000" value="148">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:07:00 +0000" startDate="2026-01-15 16:07:00 +0000" endDate="2026-01-15 16:07:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:07:00 +0000" startDate="2026-01-15 16:07:00 +0000" endDate="2026-01-15 16:07:00 +0000" value="157">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
   <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:07:30 +0000" startDate="2026-01-15 16:07:30 +0000" endDate="2026-01-15 16:07:30 +0000" value="98">
@@ -80,22 +80,22 @@
   <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:10:30 +0000" startDate="2026-01-15 16:10:30 +0000" endDate="2026-01-15 16:10:30 +0000" value="98">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:11:00 +0000" startDate="2026-01-15 16:11:00 +0000" endDate="2026-01-15 16:11:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:11:00 +0000" startDate="2026-01-15 16:11:00 +0000" endDate="2026-01-15 16:11:00 +0000" value="140">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:11:30 +0000" startDate="2026-01-15 16:11:30 +0000" endDate="2026-01-15 16:11:30 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:11:30 +0000" startDate="2026-01-15 16:11:30 +0000" endDate="2026-01-15 16:11:30 +0000" value="136">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:12:00 +0000" startDate="2026-01-15 16:12:00 +0000" endDate="2026-01-15 16:12:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:12:00 +0000" startDate="2026-01-15 16:12:00 +0000" endDate="2026-01-15 16:12:00 +0000" value="143">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
   <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:12:30 +0000" startDate="2026-01-15 16:12:30 +0000" endDate="2026-01-15 16:12:30 +0000" value="148">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:13:00 +0000" startDate="2026-01-15 16:13:00 +0000" endDate="2026-01-15 16:13:00 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:13:00 +0000" startDate="2026-01-15 16:13:00 +0000" endDate="2026-01-15 16:13:00 +0000" value="145">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
-  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:13:30 +0000" startDate="2026-01-15 16:13:30 +0000" endDate="2026-01-15 16:13:30 +0000" value="148">
+  <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:13:30 +0000" startDate="2026-01-15 16:13:30 +0000" endDate="2026-01-15 16:13:30 +0000" value="154">
    <MetadataEntry key="HKMetadataKeyHeartRateMotionContext" value="1"/>
   </Record>
   <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Varc sample" sourceVersion="1.0" unit="count/min" creationDate="2026-01-15 16:14:00 +0000" startDate="2026-01-15 16:14:00 +0000" endDate="2026-01-15 16:14:00 +0000" value="98">

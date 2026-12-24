@@ -44,7 +44,8 @@ if (gpx.day.runCount !== 2 || gpx.day.liftCount !== 2) {
   fail("GPX replay did not split the sample day into 2 runs and 2 lifts");
 }
 
-const ui = readFileSync(join(root, "index.html"), "utf8") + readFileSync(join(root, "src", "main.ts"), "utf8");
+const ui =
+  readFileSync(join(root, "index.html"), "utf8") + readFileSync(join(root, "src", "main.ts"), "utf8");
 if (!ui.includes("Replay sample day")) fail("demo replay control is missing from the UI");
 if (!ui.includes("Record session")) fail("phone recording control is missing from the UI");
 if (!ui.includes("Geolocation and DeviceMotion")) {
@@ -60,12 +61,6 @@ if (!ui.includes("Add Oura CSV or JSON")) fail("Oura CSV import is missing from 
 if (!ui.includes("Add Apple Health export")) fail("Apple Health export import is missing from the UI");
 if (!ui.includes("Load sample Apple Health export")) {
   fail("sample Apple Health export control is missing from the UI");
-}
-if (!ui.includes("HKQuantityTypeIdentifierHeartRate")) {
-  fail("UI does not name the confirmed Apple Health heart-rate field");
-}
-if (!ui.includes("FileReference")) {
-  fail("UI does not name the confirmed Apple Health route field");
 }
 if (!ui.includes("does not stream Watch or Oura")) {
   fail("UI claims or omits the live Watch and Oura limit");
@@ -85,6 +80,8 @@ const appleHealth = await parseAppleHealthExport(
   new Uint8Array(readFileSync(join(root, "public", "fixtures", "sample-apple-health.zip"))),
   "sample-apple-health.zip",
 );
+if (!appleHealth.track.length || !appleHealth.heart.length)
+  fail("Apple Health did not return pulse and route data");
 if (!appleHealth.xmlFiles.some((name) => name.endsWith("export.xml"))) {
   fail("Apple Health zip fixture did not contain export.xml");
 }
@@ -93,7 +90,7 @@ if (!appleHealth.routeFiles.some((name) => name.endsWith("route_sample.gpx"))) {
 }
 if (appleHealth.track.length < 10) fail("Apple Health zip fixture did not yield a GPX route");
 if (appleHealth.heart.length < 5) fail("Apple Health zip fixture did not yield heart-rate samples");
-if (!ui.includes("Custom approximation, not Ski:IQ")) {
+if (!readFileSync(join(root, "src", "review.ts"), "utf8").includes("a.score.disclaimer")) {
   fail("UI does not label the phone score as a custom approximation");
 }
 if (ui.includes('"/fixtures/') || ui.includes("'/fixtures/") || ui.includes("`/fixtures/")) {

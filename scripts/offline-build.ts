@@ -10,6 +10,7 @@ const publicFiles = [
   "varc-192.png",
   "varc-512.png",
   "alpine.webp",
+  ...["rhythm", "shape", "timing"].flatMap((name) => [`coach/${name}.mp3`, `coach/${name}-repeat.mp3`]),
   "fonts/barlow-condensed.woff2",
   "fonts/dm-sans.woff2",
   "fixtures/sample-day.json",

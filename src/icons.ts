@@ -1,5 +1,11 @@
 // A single stroke weight keeps the navigation and data labels legible on phones.
 const paths = {
+  sound: "M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14",
+  pulse: "M2 12h5l3-8 4 16 3-8h5",
+  pause: "M8 5v14m8-14v14",
+  next: "M5 12h14m-6-6 6 6-6 6",
+  watch: "M8 6l1-4h6l1 4M8 18l1 4h6l1-4M6 6h12v12H6zM12 9v3l2 1",
+
   book: "M12 6Q7 3 2 5v15q5-2 10 0 5-2 10 0V5q-5-2-10 1v14",
   check: "M3 12l6 6L21 5",
   ski: "M2 19 10 5l4 7 3-5 6 12H2Zm5-8 3 2 2-3",
