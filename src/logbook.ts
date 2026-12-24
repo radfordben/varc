@@ -1,3 +1,5 @@
+import { focusLabels, type Focus } from "./practice.ts";
+import { coachRuns } from "./coach.ts";
 import type {
   GeoSample,
   HeartSample,
@@ -6,7 +8,7 @@ import type {
   SessionInput,
 } from "./domain.ts";
 
-export type Journal = { effort: number | null; note: string };
+export type Journal = { effort: number | null; note: string; focus?: Focus };
 export interface Summary extends Journal {
   key: string;
   name: string;
@@ -15,6 +17,7 @@ export interface Summary extends Journal {
   vertical: number;
   distance: number;
   sample: boolean;
+  rhythm?: number | null;
 }
 export interface Entry {
   session: SessionInput;
@@ -28,7 +31,18 @@ export function entryFor(
   sample: boolean,
 ): Entry {
   const time = session.geo[0].t;
+  const totals = coachRuns(a).reduce(
+    (r, run) => {
+      if (run.rhythm) {
+        r.steady += run.rhythm.steady;
+        r.total += run.turns.length;
+      }
+      return r;
+    },
+    { steady: 0, total: 0 },
+  );
   const summary = {
+    rhythm: totals.total ? Math.round((100 * totals.steady) / totals.total) : null,
     key: JSON.stringify([sample, session.id, time, session.name]),
     name: session.name,
     time,
@@ -139,6 +153,9 @@ export function readJournal(input: unknown): Journal & { sample: boolean } {
         ? effort
         : null,
     note: typeof value?.note === "string" ? value.note.slice(0, 800) : "",
+    ...(typeof value?.focus === "string" && Object.hasOwn(focusLabels, value.focus)
+      ? { focus: value.focus }
+      : {}),
     sample: value?.sample === true,
   };
 }

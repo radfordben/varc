@@ -45,6 +45,7 @@ function parseGeoSample(value: unknown, index: number): GeoSample {
   }
   return {
     t: timestamp(row.t, `geo[${index}].t`),
+    ...(row.breakBefore === true ? { breakBefore: true } : {}),
     lat,
     lon,
     altitudeM:
@@ -105,8 +106,7 @@ function parseRecovery(value: unknown): RecoveryContext | null {
     source: "oura",
     readiness: optionalScore(row.readiness, "recovery.readiness"),
     sleepScore: optionalScore(row.sleepScore, "recovery.sleepScore"),
-    hrvMs:
-      row.hrvMs === null || row.hrvMs === undefined ? null : asNumber(row.hrvMs, "recovery.hrvMs"),
+    hrvMs: row.hrvMs === null || row.hrvMs === undefined ? null : asNumber(row.hrvMs, "recovery.hrvMs"),
   };
 }
 
@@ -148,11 +148,7 @@ export function parseSessionInput(value: unknown): SessionInput {
 }
 
 /** Browser and MCP analysis request measured times and elevations. */
-export function parseGpx(
-  xml: string,
-  name = "Imported GPX",
-  requireMeasurements = false,
-): SessionInput {
+export function parseGpx(xml: string, name = "Imported GPX", requireMeasurements = false): SessionInput {
   let geo: GeoSample[] = [];
   const parser = new SaxesParser({ xmlns: true });
   const path: string[] = [];
@@ -160,6 +156,8 @@ export function parseGpx(
   let text = "";
   let gpxNamespace = "";
   let untimed = 0;
+  let segment = 0;
+  const segmentIds = new Map<GeoSample, number>();
   const invalid = () => {
     throw new Error("Expected a well-formed GPX track");
   };
@@ -198,6 +196,7 @@ export function parseGpx(
   parser.on("cdata", append);
   parser.on("closetag", () => {
     const field = path.pop();
+    if (field === "trkseg" && path.length === 2) segment++;
     if (!point) return;
     if (path.length === 4 && field === "time") {
       const time = text.trim();
@@ -216,6 +215,7 @@ export function parseGpx(
         untimed++;
         point.t = geo.length * 1000;
       }
+      if (segment) segmentIds.set(point, segment);
       geo.push(point);
       point = undefined;
     }
@@ -223,6 +223,11 @@ export function parseGpx(
   parser.write(xml).close();
   if (untimed > 0 && untimed < geo.length) throw new Error("GPX has missing timestamps");
   geo = orderedGeo(geo);
+  if (segmentIds.size) {
+    geo = geo.map((p, i) =>
+      i && segmentIds.get(p) !== segmentIds.get(geo[i - 1]) ? { ...p, breakBefore: true } : p,
+    );
+  }
   if (geo.length < 2) throw new Error("GPX file needs at least two track points");
   return {
     id: `gpx-${geo[0].t}`,
@@ -248,6 +253,28 @@ export function parseWatchImport(value: unknown): {
   const track = Array.isArray(row.track) ? row.track.map(parseGeoSample) : [];
   if (!heart.length && !track.length) throw new Error("Watch file has no heart or track samples");
   return { heart, track };
+}
+
+export function parseWatchSession(value: unknown, name = "Apple Watch workout"): SessionInput {
+  const { track, heart } = parseWatchImport(value);
+  const geo = orderedGeo(track);
+  if (geo.length < 2 || geo.some((p) => p.altitudeM === null)) {
+    throw new Error(
+      "Choose a Watch track with at least two timed GPS points and elevation. For heart rate alone, add it to a ski day.",
+    );
+  }
+  const startedAt = geo[0].t;
+  const end = geo.at(-1)!.t;
+  return {
+    id: `watch-${startedAt}`,
+    name,
+    startedAt,
+    geo,
+    watchTrack: geo,
+    heart: heart.filter((p) => p.t >= startedAt && p.t <= end).sort((a, b) => a.t - b.t),
+    recovery: null,
+    motion: [],
+  };
 }
 
 export function parseOuraImport(value: unknown): RecoveryContext {

@@ -36,14 +36,14 @@ self.addEventListener("fetch", (event) => {
       const response = await caches.match(url, { cacheName: current });
       if (!response) return fetch(request);
       const range = request.headers.get("Range");
-      if (!range || !url.endsWith(".webm")) return response;
-      return videoRange(response, range);
+      if (!range || !/\.(webm|mp3)$/.test(url)) return response;
+      return mediaRange(response, range);
     })(),
   );
 });
 
 // Media playback on Safari may start with a small byte range probe.
-async function videoRange(response, range) {
+async function mediaRange(response, range) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(range);
   if (!match || (!match[1] && !match[2])) return response;
   const data = await response.blob();

@@ -5,6 +5,7 @@ export type Fidelity = "match" | "approximate" | "unavailable";
 export type RecorderPhase = "idle" | "recording" | "review";
 
 export interface GeoSample {
+  breakBefore?: boolean;
   t: number;
   lat: number;
   lon: number;
@@ -47,6 +48,7 @@ export interface SessionInput {
 }
 
 export interface TrackPoint {
+  breakBefore?: boolean;
   t: number;
   lat: number;
   lon: number;

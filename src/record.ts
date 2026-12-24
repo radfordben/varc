@@ -14,6 +14,9 @@ export class SessionRecorder {
   private error: string | null = null;
   private watchId: number | null = null;
   private generation = 0;
+  private paused = false;
+  private motionEnabled = false;
+  private pendingBreak = false;
   private startedAt = 0;
   private onChange: (() => void) | null = null;
 
@@ -21,6 +24,7 @@ export class SessionRecorder {
     return {
       error: this.error,
       phase: this.phase,
+      paused: this.paused,
       points: this.geo.length,
       samples: this.motion.length,
       last: this.geo.at(-1),
@@ -55,8 +59,28 @@ export class SessionRecorder {
     if (!navigator.geolocation) throw new Error("Recording needs GPS access in a secure browser.");
     const motion = !gpsOnly && typeof DeviceMotionEvent !== "undefined";
     if (motion) await requestMotionPermission();
+    this.motionEnabled = motion;
+    this.pendingBreak = false;
     this.phase = "recording";
-    if (motion) window.addEventListener("devicemotion", this.onMotion);
+    this.listen();
+  }
+
+  pause() {
+    if (this.phase !== "recording" || this.paused) return;
+    this.detach();
+    this.paused = true;
+    this.error = null;
+  }
+
+  resume() {
+    if (this.phase !== "recording" || !this.paused) return;
+    this.pendingBreak = this.geo.length > 0;
+    this.listen();
+    this.paused = false;
+  }
+
+  private listen() {
+    if (this.motionEnabled) window.addEventListener("devicemotion", this.onMotion);
     const generation = ++this.generation;
     this.watchId = navigator.geolocation.watchPosition(
       (position) => {
@@ -69,6 +93,7 @@ export class SessionRecorder {
         this.error = null;
         const altitude = position.coords.altitude;
         this.geo.push({
+          ...(this.pendingBreak ? { breakBefore: true } : {}),
           t: position.timestamp,
           lat: position.coords.latitude,
           lon: position.coords.longitude,
@@ -76,6 +101,7 @@ export class SessionRecorder {
           altitudeSource: altitude === null ? "none" : "gps",
           speedMps: position.coords.speed,
         });
+        this.pendingBreak = false;
       },
       (err) => {
         if (this.phase !== "recording" || generation !== this.generation) return;
@@ -91,13 +117,18 @@ export class SessionRecorder {
     );
   }
 
-  abort(): void {
+  private detach() {
     this.generation++;
     if (this.watchId !== null) {
       navigator.geolocation.clearWatch(this.watchId);
       this.watchId = null;
     }
     window.removeEventListener("devicemotion", this.onMotion);
+  }
+
+  abort() {
+    this.detach();
+    this.paused = false;
     this.phase = "idle";
   }
 
@@ -125,8 +156,8 @@ export class SessionRecorder {
   }
 
   private onMotion = (event: DeviceMotionEvent): void => {
-    if (this.phase !== "recording") return;
-    const acc = event.acceleration ?? event.accelerationIncludingGravity;
+    if (this.phase !== "recording" || this.paused) return;
+    const acc = event.acceleration;
     const rot = event.rotationRate;
     if (!acc || acc.x === null || acc.y === null || acc.z === null) return;
     // Bound memory over a long day. The demo uses the same 10 Hz cadence.
@@ -134,9 +165,9 @@ export class SessionRecorder {
     if (t - (this.motion.at(-1)?.t ?? 0) < 100) return;
     this.motion.push({
       t,
-      ax: acc.x ?? 0,
-      ay: acc.y ?? 0,
-      az: acc.z ?? 0,
+      ax: acc.x,
+      ay: acc.y,
+      az: acc.z,
       gx: degToRad(rot?.beta ?? 0),
       gy: degToRad(rot?.gamma ?? 0),
       gz: degToRad(rot?.alpha ?? 0),

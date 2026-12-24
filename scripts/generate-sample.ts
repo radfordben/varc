@@ -31,6 +31,7 @@ type Phase =
       eastM: number;
       turns: number;
       amplitudeM: number;
+      tempoSwings: number;
     };
 
 const PHASES: Phase[] = [
@@ -45,6 +46,7 @@ const PHASES: Phase[] = [
     eastM: 40,
     turns: 16,
     amplitudeM: 28,
+    tempoSwings: 5,
   },
   { kind: "idle", seconds: 18 },
   { kind: "lift", seconds: 170, climbM: 330, northM: 860, eastM: -60 },
@@ -57,6 +59,7 @@ const PHASES: Phase[] = [
     eastM: -30,
     turns: 14,
     amplitudeM: 24,
+    tempoSwings: 3,
   },
   { kind: "idle", seconds: 20 },
 ];
@@ -87,6 +90,9 @@ function build(): {
     const steps = phase.seconds;
     for (let i = 1; i <= steps; i += 1) {
       const frac = i / steps;
+      const angle = phase.kind === "run"
+        ? 2 * Math.PI * phase.turns * frac + 1.12 * Math.sin(2 * Math.PI * phase.tempoSwings * frac)
+        : 0;
       let north = 0;
       let east = 0;
       let nextAlt = alt;
@@ -96,7 +102,7 @@ function build(): {
         nextAlt = alt + phase.climbM * frac;
       } else if (phase.kind === "run") {
         const along = frac;
-        const wave = Math.sin(along * phase.turns * Math.PI * 2);
+        const wave = Math.sin(angle);
         north = phase.northM * along;
         east = phase.eastM * along + wave * phase.amplitudeM;
         nextAlt = alt - phase.dropM * along;
@@ -131,9 +137,9 @@ function build(): {
       const heading = headingDeg(prevLat, prevLon, next.lat, next.lon);
       const yaw =
         phase.kind === "run"
-          ? Math.cos(frac * phase.turns * Math.PI * 2) * toRad(38)
+          ? Math.cos(angle) * toRad(38)
           : 0;
-      const turnG = phase.kind === "run" ? 0.35 + 0.25 * Math.abs(Math.sin(frac * phase.turns * Math.PI * 2)) : 0.02;
+      const turnG = phase.kind === "run" ? 0.35 + 0.25 * Math.abs(Math.sin(angle)) : 0.02;
       for (let m = 0; m < 10; m += 1) {
         const mt = t + m * 100;
         motion.push({
@@ -148,7 +154,7 @@ function build(): {
       }
       heart.push({
         t,
-        bpm: phase.kind === "run" ? 148 : phase.kind === "lift" ? 112 : 98,
+        bpm: phase.kind === "run" ? Math.round(134 + 20 * frac + 4 * Math.sin(frac * 15)) : phase.kind === "lift" ? 112 : 98,
       });
 
       prevLat = next.lat;

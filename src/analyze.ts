@@ -14,25 +14,20 @@ import {
   type Turn,
   type TurnDirection,
 } from "./domain.ts";
-import {
-  clamp,
-  haversineM,
-  headingDeg,
-  headingDeltaDeg,
-  mean,
-  stdev,
-  toDeg,
-} from "./geo.ts";
+import { clamp, haversineM, headingDeg, headingDeltaDeg, mean, stdev, toDeg, toRad } from "./geo.ts";
 
 // Heuristics for recreational tracks. A break starts a fresh smoothing window.
 const MAX_GAP_MS = 15_000;
 const MAX_SPEED_MPS = 45;
 const MAX_VERTICAL_MPS = 30;
+const MAX_TURN_GAP_MS = 2500;
+const MIN_ARC_DEG = 25;
 
 function fillBriefDropouts(geo: GeoSample[]): (number | null)[] {
-  const heights = geo.map(point => point.altitudeM);
+  const heights = geo.map((point) => point.altitudeM);
   let last = -1;
   for (let i = 0; i < heights.length; i++) {
+    if (geo[i].breakBefore) last = -1;
     const height = heights[i];
     if (height === null) continue;
     if (last >= 0 && i > last + 1) {
@@ -49,13 +44,14 @@ function fillBriefDropouts(geo: GeoSample[]): (number | null)[] {
   return heights;
 }
 
-function smooth(values: number[], radius: number): number[] {
-  return values.map((_, index) => {
-    const start = Math.max(0, index - radius);
-    const end = Math.min(values.length - 1, index + radius);
-    let sum = 0;
-    for (let i = start; i <= end; i += 1) sum += values[i];
-    return sum / (end - start + 1);
+function smoothHeights(points: TrackPoint[]) {
+  let start = 0;
+  let end = 0;
+  let sum = 0;
+  return points.map(({ t }) => {
+    while (end < points.length && points[end].t <= t + 3000) sum += points[end++].altitudeM;
+    while (points[start].t < t - 3000) sum -= points[start++].altitudeM;
+    return sum / (end - start);
   });
 }
 
@@ -65,22 +61,56 @@ function classify(verticalSpeedMps: number, speedMps: number): SegmentKind {
   return "idle";
 }
 
-function mergeShort(kinds: SegmentKind[], minLen: number): SegmentKind[] {
-  const merged = [...kinds];
-  let i = 0;
-  while (i < merged.length) {
+function mergeShort(points: TrackPoint[], kinds: SegmentKind[]): void {
+  for (let i = 0; i < points.length;) {
     let j = i + 1;
-    while (j < merged.length && merged[j] === merged[i]) j += 1;
-    if (j - i < minLen && i > 0) {
-      const fill = merged[i - 1];
-      for (let k = i; k < j; k += 1) merged[k] = fill;
+    while (j < points.length && kinds[j] === kinds[i]) j++;
+    const first = points[i];
+    const last = points[j - 1];
+    if (i > 0 && last.t - first.t < 7000) {
+      const previous = kinds[i - 1];
+      kinds.fill(kinds[j] === previous ? previous : "idle", i, j);
+    } else if (kinds[i] !== "idle" && haversineM(first.lat, first.lon, last.lat, last.lon) < 10) {
+      kinds.fill("idle", i, j);
     }
     i = j;
   }
-  return merged;
 }
 
-function buildPoints(geo: GeoSample[]): TrackPoint[] {
+function returnSpike(geo: GeoSample[], i: number): boolean {
+  const a = geo[i - 1],
+    b = geo[i],
+    c = geo[i + 1];
+  if (!a || !c || b.breakBefore || c.breakBefore || c.t - a.t > MAX_TURN_GAP_MS) return false;
+  const out = haversineM(a.lat, a.lon, b.lat, b.lon);
+  const back = haversineM(b.lat, b.lon, c.lat, c.lon);
+  if (
+    Math.min(out, back) <= 14 ||
+    out * 1000 > MAX_SPEED_MPS * (b.t - a.t) ||
+    back * 1000 > MAX_SPEED_MPS * (c.t - b.t)
+  ) {
+    return false;
+  }
+  return out + back > 3 * haversineM(a.lat, a.lon, c.lat, c.lon);
+}
+
+function buildPoints(source: GeoSample[]): TrackPoint[] {
+  let last = -Infinity;
+  const samples = source.filter((point, i) => {
+    const next = source[i + 1];
+    if (
+      point.t - last < 900 &&
+      !point.breakBefore &&
+      next &&
+      !next.breakBefore &&
+      next.t - last <= MAX_GAP_MS
+    ) {
+      return false;
+    }
+    last = point.t;
+    return true;
+  });
+  const geo = samples.filter((_, i) => !returnSpike(samples, i));
   const heights = fillBriefDropouts(geo);
   const points: TrackPoint[] = [];
   let start = 0;
@@ -90,20 +120,28 @@ function buildPoints(geo: GeoSample[]): TrackPoint[] {
     const dt = prev ? (curr.t - prev.t) / 1000 : 0;
     const speed = dt > 0 ? haversineM(prev.lat, prev.lon, curr.lat, curr.lon) / dt : 0;
     const height = heights[i] ?? 0;
-    const contiguous = dt > 0 && dt * 1000 <= MAX_GAP_MS && speed <= MAX_SPEED_MPS
-      && (heights[i] === null) === (heights[i - 1] === null)
-      && Math.abs(height - (heights[i - 1] ?? 0)) <= MAX_VERTICAL_MPS * dt;
+    const contiguous =
+      !curr.breakBefore &&
+      dt > 0 &&
+      dt * 1000 <= MAX_GAP_MS &&
+      speed <= MAX_SPEED_MPS &&
+      (heights[i] === null) === (heights[i - 1] === null) &&
+      Math.abs(height - (heights[i - 1] ?? 0)) <= MAX_VERTICAL_MPS * dt;
     if (!contiguous && i > start) {
       classifySection(points.slice(start, i));
       start = i;
     }
     const measured = curr.speedMps;
     // Over longer intervals the chord between fixes can cut across several turns.
-    const useMeasured = measured !== null && measured >= 0 && measured <= MAX_SPEED_MPS
-      && (dt > 2 || measured <= speed + 10);
+    const useMeasured =
+      measured !== null &&
+      measured >= 0 &&
+      measured <= MAX_SPEED_MPS &&
+      (dt > 2 || measured <= speed + 10);
     const speedMps = useMeasured ? measured : speed;
     points.push({
       t: curr.t,
+      ...(!contiguous && i > 0 ? { breakBefore: true } : {}),
       lat: curr.lat,
       lon: curr.lon,
       altitudeM: height,
@@ -117,22 +155,32 @@ function buildPoints(geo: GeoSample[]): TrackPoint[] {
   return points;
 }
 
+function trendWindow(points: TrackPoint[], i: number) {
+  let before = i;
+  let after = i;
+  while (before > 0 && points[before].t > points[i].t - 1500) before--;
+  while (after + 1 < points.length && points[after].t < points[i].t + 1500) after++;
+  return { before, after };
+}
+
 function classifySection(points: TrackPoint[]): void {
   if (points.length < 2) return;
-  const heights = smooth(points.map(p => p.altitudeM), 3);
+  const heights = smoothHeights(points);
   points[0].headingDeg = points[1].headingDeg;
   const kinds: SegmentKind[] = ["idle"];
   for (let i = 1; i < points.length; i++) {
     const p = points[i];
-    const dt = (p.t - points[i - 1].t) / 1000;
-    p.verticalSpeedMps = (heights[i] - heights[i - 1]) / dt;
+    const { before, after } = trendWindow(points, i);
+    const dt = (points[after].t - points[before].t) / 1000;
+    p.verticalSpeedMps = (heights[after] - heights[before]) / dt;
     const kind = classify(p.verticalSpeedMps, p.speedMps);
-    const flatApproach = kind === "run" && kinds[i - 1] !== "run" && p.altitudeM >= points[i - 1].altitudeM;
+    const flatApproach =
+      kind === "run" && kinds[i - 1] !== "run" && p.altitudeM >= points[i - 1].altitudeM;
     kinds.push(flatApproach ? "idle" : kind);
   }
-  const merged = mergeShort(kinds, 8);
+  mergeShort(points, kinds);
   for (let i = 0; i < points.length; i++) {
-    points[i].kind = merged[i];
+    points[i].kind = kinds[i];
     points[i].altitudeM = heights[i];
   }
 }
@@ -146,19 +194,14 @@ function segmentStats(points: TrackPoint[], kind: SegmentKind): Segment[] {
       continue;
     }
     let j = i + 1;
-    while (j < points.length && points[j].kind === kind) j += 1;
+    while (j < points.length && !points[j].breakBefore && points[j].kind === kind) j += 1;
     const slice = points.slice(i, j);
     let distanceM = 0;
     let descentM = 0;
     let climbM = 0;
     let topSpeedMps = 0;
     for (let k = 1; k < slice.length; k += 1) {
-      distanceM += haversineM(
-        slice[k - 1].lat,
-        slice[k - 1].lon,
-        slice[k].lat,
-        slice[k].lon,
-      );
+      distanceM += haversineM(slice[k - 1].lat, slice[k - 1].lon, slice[k].lat, slice[k].lon);
       const dAlt = slice[k].altitudeM - slice[k - 1].altitudeM;
       if (dAlt < 0) descentM += -dAlt;
       else climbM += dAlt;
@@ -188,82 +231,108 @@ function detectTurns(points: TrackPoint[], motion: MotionSample[]): Turn[] {
       continue;
     }
     const start = i;
-    while (i < points.length && points[i].kind === "run") i++;
+    i++;
+    while (
+      i < points.length &&
+      points[i].kind === "run" &&
+      points[i].t - points[i - 1].t <= MAX_TURN_GAP_MS
+    )
+      i++;
     for (const turn of detectRunTurns(points.slice(start, i), motion)) turns.push(turn);
   }
   return turns;
 }
 
 function detectRunTurns(runPoints: TrackPoint[], motion: MotionSample[]): Turn[] {
-  if (runPoints.length < 6) return [];
+  if (runPoints.length < 4) return [];
   const turns: Turn[] = [];
+  const headings = runPoints.map((_, i) => {
+    const { before, after } = trendWindow(runPoints, i);
+    const a = runPoints[Math.min(before, runPoints.length - 3)];
+    const b = runPoints[Math.max(after, 2)];
+    return headingDeg(a.lat, a.lon, b.lat, b.lon);
+  });
   let start = 0;
-  let lastSign = 0;
-  for (let i = 1; i < runPoints.length; i += 1) {
-    const delta = headingDeltaDeg(runPoints[i - 1].headingDeg, runPoints[i].headingDeg);
-    const sign = delta > 4 ? 1 : delta < -4 ? -1 : 0;
-    if (sign !== 0 && lastSign !== 0 && sign !== lastSign && i - start >= 3) {
-      const slice = runPoints.slice(start, i + 1);
-      turns.push(makeTurn(slice, lastSign > 0 ? "right" : "left", motion));
-      start = i;
+  let peak = 0;
+  const finish = () => {
+    const delta = headings[peak] - headings[start];
+    const duration = runPoints[peak].t - runPoints[start].t;
+    if (peak - start >= 2 && duration >= 2000 && duration <= 20000 && Math.abs(delta) >= MIN_ARC_DEG) {
+      turns.push(makeTurn(runPoints.slice(start, peak + 1), delta, motion));
     }
-    if (sign !== 0) lastSign = sign;
+    start = peak;
+  };
+  for (let i = 1; i < headings.length; i++) {
+    headings[i] = headings[i - 1] + headingDeltaDeg(headings[i - 1] % 360, headings[i]);
+    const delta = headings[i] - headings[peak];
+    const excursion = headings[peak] - headings[start];
+    if (Math.abs(excursion) < MIN_ARC_DEG || delta * excursion > 0) peak = i;
+    else if (Math.abs(delta) >= MIN_ARC_DEG) {
+      finish();
+      peak = i;
+    }
   }
-  if (runPoints.length - start >= 4 && lastSign !== 0) {
-    turns.push(
-      makeTurn(
-        runPoints.slice(start),
-        lastSign > 0 ? "right" : "left",
-        motion,
-      ),
-    );
-  }
-  return turns.filter((turn) => Math.abs(turn.headingChangeDeg) >= 25);
+  finish();
+  return turns;
 }
 
-function makeTurn(
-  slice: TrackPoint[],
-  direction: TurnDirection,
-  motion: MotionSample[],
-): Turn {
-  let headingChangeDeg = 0;
-  let arcM = 0;
-  for (let i = 1; i < slice.length; i += 1) {
-    headingChangeDeg += headingDeltaDeg(slice[i - 1].headingDeg, slice[i].headingDeg);
-    arcM += haversineM(slice[i - 1].lat, slice[i - 1].lon, slice[i].lat, slice[i].lon);
+function makeTurn(slice: TrackPoint[], headingChangeDeg: number, motion: MotionSample[]): Turn {
+  const direction = headingChangeDeg > 0 ? "right" : "left";
+  const first = slice[0];
+  const last = slice[slice.length - 1];
+  const chordHeading = headingDeg(first.lat, first.lon, last.lat, last.lon);
+  let deviation = 0;
+  let apex = first;
+  for (let i = 1; i < slice.length - 1; i += 1) {
+    const point = slice[i];
+    const angle = headingDeg(first.lat, first.lon, point.lat, point.lon) - chordHeading;
+    const distance = haversineM(first.lat, first.lon, point.lat, point.lon);
+    const depth = distance * Math.abs(Math.sin(toRad(angle)));
+    if (depth > deviation) {
+      deviation = depth;
+      apex = point;
+    }
   }
-  const headingRad = Math.abs(headingChangeDeg) * (Math.PI / 180);
-  const radiusM = headingRad > 0.2 ? arcM / headingRad : null;
-  const chord = haversineM(
-    slice[0].lat,
-    slice[0].lon,
-    slice[slice.length - 1].lat,
-    slice[slice.length - 1].lon,
-  );
-  const corridorM = Math.max(0, arcM - chord);
+  const corridorM = haversineM(first.lat, first.lon, last.lat, last.lon) > 1 ? deviation : null;
+  const radiusM =
+    corridorM !== null && corridorM > 1
+      ? (haversineM(first.lat, first.lon, apex.lat, apex.lon) *
+          haversineM(apex.lat, apex.lon, last.lat, last.lon)) /
+        (2 * corridorM)
+      : null;
+  return {
+    startT: first.t,
+    endT: last.t,
+    direction,
+    peakG: turnPeak(motion, first.t, last.t),
+    radiusM,
+    corridorM,
+    headingChangeDeg,
+  };
+}
+
+function turnPeak(motion: MotionSample[], startT: number, endT: number): number | null {
   // Locate this turn in a full ski day without rescanning every motion
   // sample per turn. Samples are ordered once in analyzeSession.
   let low = 0;
   let high = motion.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
-    if (motion[mid].t < slice[0].t) low = mid + 1;
+    if (motion[mid].t < startT) low = mid + 1;
     else high = mid;
   }
-  let peakG: number | null = null;
-  for (let i = low; i < motion.length && motion[i].t <= slice[slice.length - 1].t; i++) {
+  let peakG = 0,
+    minimumG = Infinity;
+  let last = startT;
+  for (let i = low; i < motion.length && motion[i].t <= endT; i++) {
     const sample = motion[i];
-    peakG = Math.max(peakG ?? 0, Math.hypot(sample.ax, sample.ay, sample.az) / 9.81);
+    if (sample.t - last > 1000) return null;
+    const g = Math.hypot(sample.ax, sample.ay, sample.az) / 9.81;
+    peakG = Math.max(peakG, g);
+    minimumG = Math.min(minimumG, g);
+    last = sample.t;
   }
-  return {
-    startT: slice[0].t,
-    endT: slice[slice.length - 1].t,
-    direction,
-    peakG,
-    radiusM,
-    corridorM,
-    headingChangeDeg,
-  };
+  return endT - last > 1000 || peakG - minimumG < 0.01 ? null : peakG;
 }
 
 function pitchDeg({ distanceM, verticalM }: Pick<Segment, "distanceM" | "verticalM">): number | null {
@@ -272,7 +341,7 @@ function pitchDeg({ distanceM, verticalM }: Pick<Segment, "distanceM" | "vertica
 
 function downhillMotion(motion: MotionSample[], runs: Segment[]): MotionSample[] {
   let index = 0;
-  return motion.filter(sample => {
+  return motion.filter((sample) => {
     while (index < runs.length && sample.t > runs[index].endT) index++;
     return index < runs.length && sample.t >= runs[index].startT;
   });
@@ -301,17 +370,14 @@ function scoreFromTurns(turns: Turn[]): SessionAnalysis["score"] {
   }
   const durations = turns.map((turn) => (turn.endT - turn.startT) / 1000);
   const rhythm = clamp(100 - (stdev(durations) / Math.max(0.2, mean(durations))) * 80, 0, 100);
-  const shape = clamp(
-    mean(turns.map((turn) => Math.min(100, Math.abs(turn.headingChangeDeg)))),
-    0,
-    100,
-  );
+  const shape = clamp(mean(turns.map((turn) => Math.min(100, Math.abs(turn.headingChangeDeg)))), 0, 100);
   // A GPS-only track provides no evidence for either force or force balance.
   const components = [rhythm, shape];
-  const forces = (side: TurnDirection) => turns
-    .filter(turn => turn.direction === side)
-    .map(turn => turn.peakG)
-    .filter((g): g is number => g !== null);
+  const forces = (side: TurnDirection) =>
+    turns
+      .filter((turn) => turn.direction === side)
+      .map((turn) => turn.peakG)
+      .filter((g): g is number => g !== null);
   const left = forces("left");
   const right = forces("right");
   if (left.length && right.length && left.length + right.length === turnCount) {
@@ -386,8 +452,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
     : input.motion;
   const motion = downhillMotion(orderedMotion, runs);
   const turns = detectTurns(points, motion);
-  const durationS =
-    points.length > 1 ? (points[points.length - 1].t - points[0].t) / 1000 : 0;
+  const durationS = points.length > 1 ? (points[points.length - 1].t - points[0].t) / 1000 : 0;
   const distanceM = runs.reduce((sum, run) => sum + run.distanceM, 0);
   const verticalM = runs.reduce((sum, run) => sum + run.verticalM, 0);
   const topSpeedMps = runs.reduce((max, run) => Math.max(max, run.topSpeedMps), 0);
@@ -401,22 +466,36 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
   };
   const skiingDetected = runs.length > 0;
   const pitch = pitchDeg(day);
-  const terrain = motion.length < 20 ? null : stdev(motion.map(m => Math.hypot(m.ax, m.ay, m.az)));
+  const variation = stdev(motion.map((m) => Math.hypot(m.ax, m.ay, m.az)));
+  const downhillSeconds = runs.reduce((sum, r) => sum + r.durationS, 0);
+  const terrain =
+    motion.length < 20 || variation < 0.01 || motion.length < downhillSeconds ? null : variation;
   const left = turns.filter((turn) => turn.direction === "left");
   const right = turns.filter((turn) => turn.direction === "right");
-  const motionUsed = motion.length > 0;
   const radii = turns.map((turn) => turn.radiusM).filter((value): value is number => value !== null);
   const corridors = turns
     .map((turn) => turn.corridorM)
     .filter((value): value is number => value !== null);
-  const peakG = turns
-    .map((turn) => turn.peakG)
-    .filter((value): value is number => value !== null);
+  const peakG = turns.map((turn) => turn.peakG).filter((value): value is number => value !== null);
 
   const runFidelity = skiingDetected ? "match" : "unavailable";
   const metrics: Metric[] = [
-    metric("distance", "Distance", skiingDetected ? day.distanceM : null, "m", runFidelity, "From GPS on ski runs."),
-    metric("vertical", "Vertical", skiingDetected ? day.verticalM : null, "m", runFidelity, "Descent on ski runs."),
+    metric(
+      "distance",
+      "Distance",
+      skiingDetected ? day.distanceM : null,
+      "m",
+      runFidelity,
+      "From GPS on ski runs.",
+    ),
+    metric(
+      "vertical",
+      "Vertical",
+      skiingDetected ? day.verticalM : null,
+      "m",
+      runFidelity,
+      "Descent on ski runs.",
+    ),
     metric(
       "topSpeed",
       "Top speed",
@@ -431,31 +510,31 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
       turns.length > 0 ? turns.length : null,
       "turns",
       turns.length > 0 ? "approximate" : "unavailable",
-      "Counted from GPS heading changes. Pocket yaw is coarser than boot yaw.",
+      "Estimated from changes in GPS course. Gaps over 2.5 seconds interrupt turn analysis.",
     ),
     metric(
       "gForce",
-      "Peak turn G",
+      "Peak phone acceleration",
       peakG.length ? peakG.reduce((a, b) => Math.max(a, b)) : null,
       "g",
       peakG.length ? "approximate" : "unavailable",
-      "Phone or pocket acceleration, not boot acceleration.",
+      "Largest pocket acceleration in a turn with continuous motion readings, in units of gravity.",
     ),
     metric(
       "leftTurns",
-      "Left body turns",
+      "Left turns",
       turns.length ? left.length : null,
       "turns",
       turns.length ? "approximate" : "unavailable",
-      "Body turn direction from heading. This is not left-ski versus right-ski.",
+      "Direction of travel estimated from GPS.",
     ),
     metric(
       "rightTurns",
-      "Right body turns",
+      "Right turns",
       turns.length ? right.length : null,
       "turns",
       turns.length ? "approximate" : "unavailable",
-      "Body turn direction from heading. This is not left-ski versus right-ski.",
+      "Direction of travel estimated from GPS.",
     ),
     metric(
       "radius",
@@ -463,15 +542,15 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
       radii.length ? mean(radii) : null,
       "m",
       radii.length ? "approximate" : "unavailable",
-      "From GPS arc length and heading change.",
+      "Circle through each turn’s start, deepest GPS point and finish.",
     ),
     metric(
       "corridor",
-      "Mean turn corridor",
+      "Mean turn depth",
       corridors.length ? mean(corridors) : null,
       "m",
       corridors.length ? "approximate" : "unavailable",
-      "GPS path length minus the chord. Coarser than boot yaw.",
+      "Mean maximum sideways distance from each turn’s start-to-finish line.",
     ),
     metric(
       "pitch",
@@ -483,19 +562,26 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
     ),
     metric(
       "terrain",
-      "Terrain roughness",
+      "Phone vibration",
       terrain,
       "m/s² sd",
       terrain === null ? "unavailable" : "approximate",
-      "Phone motion standard deviation during runs. Not a labeled groomer, bump, or powder class.",
+      "Variation in downhill acceleration includes terrain, body movement and phone placement.",
     ),
-    metric("airCount", "Air events", null, "jumps", "unavailable", "Requires a known gravity reference."),
+    metric(
+      "airCount",
+      "Air events",
+      null,
+      "jumps",
+      "unavailable",
+      "Requires a known gravity reference.",
+    ),
     metric("airTime", "Total air", null, "s", "unavailable", "Requires a known gravity reference."),
   ];
 
   const score = scoreFromTurns(turns);
   const last = runs.at(-1);
-  const lastRunTurns = last ? turns.filter(turn => turn.startT >= last.startT) : [];
+  const lastRunTurns = last ? turns.filter((turn) => turn.startT >= last.startT) : [];
   const lastPitch = last ? pitchDeg(last) : null;
   const chairliftTip = pickTip(lastRunTurns, lastPitch);
   const heartAvgBpm = input.heart.length ? mean(input.heart.map((sample) => sample.bpm)) : null;
@@ -518,7 +604,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
     heartMaxBpm,
     recovery: input.recovery,
     altitudeSource: altitudeSourceOf(input.geo),
-    motionUsed,
+    motionUsed: terrain !== null || peakG.length > 0,
     watchTrackPresent: input.watchTrack.length > 0,
   };
   analysis.story = storyOf(analysis);

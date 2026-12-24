@@ -35,6 +35,19 @@ def check(browser, url):
         assert page.evaluate("p => fetch(p).then(r => r.ok)", "fixtures/" + name)
     assert page.evaluate("""() => fetch('fixtures/sample-coach.webm', {headers:{Range:'bytes=0-9'}})
         .then(async r => r.status === 206 && (await r.arrayBuffer()).byteLength === 10)""")
+    for focus in ("rhythm","shape","timing"):
+        for suffix in ("","-repeat"):
+            name=f"coach/{focus}{suffix}.mp3"
+            assert page.evaluate("""async url=>{
+                const res=await fetch(url,{headers:{Range:'bytes=10-19'}})
+                if(res.status!==206 || (await res.arrayBuffer()).byteLength!==10)return false
+                const clip=new Audio(url)
+                return new Promise(resolve=>{
+                    clip.oncanplay=()=>resolve(clip.duration>4)
+                    clip.onerror=()=>resolve(false)
+                    setTimeout(()=>resolve(false),4000)
+                })
+            }""",name),name
     assert not page.evaluate("() => fetch('/api/crew').then(() => true, () => false)")
     context.close()
 
@@ -49,6 +62,6 @@ if __name__ == "__main__":
                 browser = p.chromium.launch(executable_path=environ.get("CHROMIUM"))
                 check(browser, f"http://127.0.0.1:{server.server_port}{base}")
                 browser.close()
-                print(f"Offline install, reload, replay, fixtures and API exclusion passed at {base}")
+                print(f"Offline install, reload, replay, six audio files, fixtures and API exclusion passed at {base}")
         finally:
             server.shutdown()

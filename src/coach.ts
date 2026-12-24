@@ -1,10 +1,9 @@
+import { drills, median, practice, type Focus } from "./practice.ts";
 import { analyzeSession } from "./analyze.ts";
 import { MIN_TURNS_FOR_SCORE, type GeoSample, type SessionAnalysis, type Turn } from "./domain.ts";
 
 function medianDuration(turns: Turn[]) {
-  const times = turns.map((t) => (t.endT - t.startT) / 1000).sort((a, b) => a - b);
-  const mid = Math.floor(times.length / 2);
-  return (times[mid] + times[times.length - 1 - mid]) / 2;
+  return median(turns.map((t) => (t.endT - t.startT) / 1000));
 }
 
 export function rhythm(turns: Turn[]) {
@@ -23,12 +22,8 @@ export function rhythm(turns: Turn[]) {
   const percent = Math.round((100 * steady) / turns.length);
   const drill =
     sides && Math.abs(sides.left - sides.right) > 0.2 * typical
-      ? "Your " +
-        (sides.left > sides.right ? "left" : "right") +
-        " turns took longer. Try three easy pairs on even terrain. Compare the timing again before changing your technique."
-      : percent < 70
-        ? "On a familiar, open slope, count an even beat through six comfortable turns. Let the terrain set your pace."
-        : "Try linking eight turns at the same easy tempo. Check whether the last four feel as smooth as the first four.";
+      ? `Your ${sides.left > sides.right ? "left" : "right"} turns took longer. ${drills.timing}`
+      : drills.rhythm;
   return { typical, steady, percent, drill, sides };
 }
 
@@ -41,9 +36,7 @@ export function coachRuns(current: SessionAnalysis) {
     });
 }
 
-// Bounded GPS-only analysis for the foreground recorder. Do not show a cue
-// during a descent, after a single noisy fix, or for an unfinished run.
-export function liftCue(geo: GeoSample[]) {
+export function liftCue(geo: GeoSample[], focus: Focus = "auto", effort: number | null = null) {
   if (geo.length < 12) return null;
   const current = analyzeSession({
     id: "live",
@@ -57,8 +50,24 @@ export function liftCue(geo: GeoSample[]) {
   });
   const last = current.segments.at(-1);
   if (last?.kind !== "lift" || last.durationS < 10) return null;
-  const latest = coachRuns(current).at(-1);
-  if (!latest?.rhythm || latest.run.startT <= geo[0].t) return null;
-  if (geo.some((p, i) => i > 0 && p.t > latest.run.endT && p.t - geo[i - 1].t > 15000)) return null;
-  return latest.rhythm;
+  const end = geo.at(-1)!;
+  const previous = geo.at(-2)!;
+  if (end.altitudeM === null || previous.altitudeM === null || end.altitudeM < previous.altitudeM)
+    return null;
+  const runs = coachRuns(current);
+  const latest = runs.at(-1);
+  if (!latest?.rhythm || last.startT - latest.run.endT > 10 * 60_000) return null;
+  if (
+    current.segments.some(
+      (s) => s.kind === "lift" && s.startT > latest.run.endT && s.startT < last.startT,
+    )
+  )
+    return null;
+  if (
+    geo.some((p, i) => i > 0 && p.t > latest.run.endT && (p.breakBefore || p.t - geo[i - 1].t > 15000))
+  )
+    return null;
+  const cue = practice(runs, runs.length - 1, focus, effort);
+  if (cue.percent === null) return null;
+  return { ...cue, percent: cue.percent, runEndT: latest.run.endT };
 }
