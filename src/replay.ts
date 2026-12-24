@@ -34,15 +34,19 @@ export function trackSvg(points: TrackPoint[], crew: CrewMember[], selected?: nu
     while (
       i < points.length &&
       points[i].kind === kind &&
+      points[i].runIndex === first.runIndex &&
       (points[i] === first || !points[i].breakBefore)
     ) {
       const gap = i > 0 && (points[i].breakBefore || (kind === "idle" && points[i].speedMps === 0));
       path += (gap ? "M" : "L") + xy(points[i++]);
     }
-    if (kind === "run") run++;
+    if (kind === "run") run = first.runIndex ?? run + 1;
     const line = `<path class="${kind}" d="${path}"/>`;
     if (kind === "run" && run === selected) {
-      active = `<path class="halo" d="${path}"/>${line}<circle cx="${x(first.lon)}" cy="${y(first.lat)}" r="5" fill="#063541" stroke="white" stroke-width="2"/>`;
+      const start = !active;
+      active += `<path class="halo" d="${path}"/>${line}`;
+      if (start)
+        active += `<circle cx="${x(first.lon)}" cy="${y(first.lat)}" r="5" fill="#063541" stroke="white" stroke-width="2"/>`;
     } else lines.push(line);
   }
   const marks = crew
@@ -84,15 +88,30 @@ export function bindReplay(
     low = Math.min(low, p.altitudeM);
     high = Math.max(high, p.altitudeM);
   }
-  const profile = pts
-    .map(
-      (p, i) =>
-        ((300 * i) / (pts.length - 1)).toFixed(1) +
-        "," +
-        (45 - (41 * (p.altitudeM - low)) / Math.max(1, high - low)).toFixed(1),
-    )
-    .join(" ");
-  elevation.innerHTML = `<polygon points="0,48 ${profile} 300,48" fill="#d5eeea"/><polyline points="${profile}" stroke="#137e79" stroke-width="2" fill="none" vector-effect="non-scaling-stroke"/><path id="needle" d="M0 0V48" stroke="#073947" stroke-width="2"/>`;
+  // Keep outages visible in the profile. Compress long gaps only on the playback clock.
+  const playback = [0];
+  for (let i = 1; i < pts.length; i++) {
+    const elapsed = pts[i].t - pts[i - 1].t;
+    playback.push(playback[i - 1] + (pts[i].breakBefore ? Math.min(3000, elapsed) : elapsed));
+  }
+  const profileX = (i: number) => ((300 * i) / (pts.length - 1)).toFixed(1);
+  let profile = "";
+  for (let start = 0; start < pts.length;) {
+    let end = start + 1;
+    while (end < pts.length && !pts[end].breakBefore) end++;
+    const section = pts
+      .slice(start, end)
+      .map(
+        (p, i) =>
+          profileX(start + i) +
+          "," +
+          (45 - (41 * (p.altitudeM - low)) / Math.max(1, high - low)).toFixed(1),
+      )
+      .join(" ");
+    profile += `<polygon points="${profileX(start)},48 ${section} ${profileX(end - 1)},48" fill="#d5eeea"/><polyline points="${section}" stroke="#137e79" stroke-width="2" fill="none" vector-effect="non-scaling-stroke"/>`;
+    start = end;
+  }
+  elevation.innerHTML = `${profile}<path id="needle" d="M0 0V48" stroke="#073947" stroke-width="2"/>`;
   const needle = elevation.querySelector("#needle")!;
   const track = root.querySelector<SVGSVGElement>(".track")!;
   const zoom = root.querySelector<HTMLButtonElement>("#zoom")!;
@@ -134,7 +153,7 @@ export function bindReplay(
     mark.setAttribute("cx", x(p.lon));
     mark.setAttribute("cy", y(p.lat));
     mark.setAttribute("visibility", "visible");
-    readout.textContent = `${duration((p.t - run.startT) / 1000)} · ${unit.speed(p.speedMps)} · ${unit.height(p.altitudeM)}`;
+    readout.textContent = `${duration((p.t - run.startT) / 1000)} · ${p.speedUnavailable ? "—" : unit.speed(p.speedMps)} · ${unit.height(p.altitudeM)}`;
     slider!.setAttribute("aria-valuetext", readout.textContent);
   }
   function stop() {
@@ -173,7 +192,7 @@ export function bindReplay(
     let i = slider.valueAsNumber;
     if (i === pts.length - 1) i = 0;
     const base = performance.now(),
-      start = pts[i].t;
+      start = playback[i];
     play.textContent = "Pause";
     tick = window.setInterval(() => {
       if (!play.isConnected || document.hidden) {
@@ -181,7 +200,7 @@ export function bindReplay(
         return;
       }
       const now = start + (performance.now() - base) * 10;
-      while (i < pts.length - 1 && pts[i + 1].t <= now) i++;
+      while (i < pts.length - 1 && playback[i + 1] <= now) i++;
       slider.valueAsNumber = i;
       draw(i);
       if (i === pts.length - 1) stop();

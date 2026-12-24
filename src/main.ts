@@ -1,3 +1,4 @@
+import { slopesFiles, readSlopes } from "./slopes.ts";
 import { measurements, effortTip } from "./insights.ts";
 import { readJournal, entryFor, logbook, withContext, type Journal, type Summary } from "./logbook.ts";
 import { focusControl, logbookHtml, reviewHtml, type ReviewView, type RunView } from "./review.ts";
@@ -441,25 +442,71 @@ async function loadSampleAppleHealth(): Promise<void> {
 function allowReplace() {
   return !dirty || confirm("Leave this day without saving your changes?");
 }
-type FileKind = "gpx" | "workouts" | "watch-day" | "session" | "watch" | "oura" | "apple";
+let importNotice = "";
+async function importRecordings(files: File[]) {
+  const errors: string[] = [];
+  let added = 0,
+    unchanged = 0;
+  const progress = document.querySelector<HTMLElement>("#file-progress")!;
+  for await (const record of slopesFiles(files)) {
+    progress.textContent = "Reading recording " + (added + unchanged + errors.length + 1) + "…";
+    try {
+      const blob = await record.load();
+      const session = /\.gpx$/i.test(record.name)
+        ? parseGpx(await blob.text(), record.name, true)
+        : await readSlopes(blob);
+      const entry = entryFor(
+        session,
+        analyzeSession(session),
+        { note: "", effort: null, focus: sessionFocus },
+        false,
+      );
+      if (await logbook.addIfMissing(entry)) added++;
+      else unchanged++;
+    } catch (err) {
+      errors.push(record.name + " · " + visibleError(err));
+    }
+  }
+  rows = await logbook.list();
+  importNotice = `<section class="panel import-result" role="status"><strong>${added} added · ${unchanged} already saved · ${errors.length} failed</strong>
+ ${errors.length ? `<details><summary>Files to check</summary>${errors.map((e) => `<p>${escapeHtml(e)}</p>`).join("")}</details>` : ""}
+ <button class="link" id="dismiss-import">Dismiss</button></section>`;
+  page = "logbook";
+  clearErrors();
+  render();
+  window.scrollTo(0, 0);
+}
+
+type FileKind = "slopes" | "gpx" | "workouts" | "watch-day" | "session" | "watch" | "oura" | "apple";
 
 function loading(active: boolean) {
   importing = active;
   app!.toggleAttribute("inert", active);
   const status = document.querySelector<HTMLElement>("#file-progress")!;
   status.hidden = !active;
+  if (active) status.textContent = "Reading your file on this device…";
 }
 
 async function onFile(event: Event, kind: FileKind): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file || importing) return;
+  const files = Array.from(input.files ?? []);
+  if (kind === "gpx" && (/\.zip$/i.test(file.name) || files.length > 1)) kind = "slopes";
   if (["gpx", "session", "watch-day"].includes(kind) && !allowReplace()) {
     input.value = "";
     return;
   }
   try {
     loading(true);
+    if (kind === "slopes") {
+      await importRecordings(files);
+      return;
+    }
+    if (kind === "gpx" && /\.slopes$/i.test(file.name)) {
+      show(await readSlopes(file));
+      return;
+    }
     if (kind === "workouts") {
       workouts = [];
       workouts = await listAppleWorkouts(file);
@@ -519,10 +566,10 @@ async function onFile(event: Event, kind: FileKind): Promise<void> {
   }
 }
 
-function fileControl(id: string, label: string, accept: string) {
-  return `<label class="button file">${icon("import")}${label}<input type="file" id="${id}" accept="${accept}" aria-label="${label}"/></label>`;
+function fileControl(id: string, label: string, accept: string, multiple = false) {
+  return `<label class="button file">${icon("import")}${label}<input type="file" ${multiple ? "multiple" : ""} id="${id}" accept="${accept}" aria-label="${label}"/></label>`;
 }
-const gpx = fileControl("gpx", "Import Slopes GPX", "*/*");
+const gpx = fileControl("gpx", "Import Slopes files", "*/*", true);
 
 function homeHtml() {
   if (liveTimer !== null) {
@@ -582,7 +629,7 @@ function homeHtml() {
  <span class="poster watch">${icon("watch")}</span>
  <span><strong>Apple Watch workout</strong><small>Open a route from Health or JSON</small></span>${icon("next")}</button></div>
  <details class="about"><summary>${icon("info")}Recording and setup</summary>
- <p>For all-day tracking use Slopes on your Watch or iPhone. In Slopes, open a Logbook day and tap … → Export As → GPX File → Raw GPS Data. Save to Files.</p>
+ <p>For all-day tracking use Slopes on your Watch or iPhone. Export each day as a Slopes File to keep the run list. Pick one file to review it or select several to save them to your logbook. You can also open a raw GPX track.</p>
  <p>In Safari, tap Share → Add to Home Screen and enable Open as Web App. Launch online once and wait for Offline ready. Use the same icon to see your logbook.</p>
  <p>Varc uses Geolocation and DeviceMotion. Safari may pause recording in the background. Varc keeps a local GPS draft every 15 seconds when possible.</p>
  <p>Check feedback when stopped. GPS estimates turn direction and timing. It cannot measure edge angle, ski-to-ski similarity or Carv Ski:IQ.</p>
@@ -648,8 +695,10 @@ function importsHtml() {
   return `<div class="overline">On this device</div><h1>Imports</h1>
  <div class="columns">
  <div><section class="panel source"><h2>${icon("ski")} Slopes</h2>
- <p>Open your day in Slopes. Tap … → Export As → GPX File → Raw GPS Data, then save to Files.</p>
- ${gpx}</section>
+ <p>In Slopes, open a day and choose … → Export As → Slopes File. This keeps your recorded runs and lifts.</p>
+ ${fileControl("slopes", "Add Slopes days", "*/*", true)}
+ <p>Select .slopes files or a ZIP of recordings. New days go into this device’s logbook. Saved days stay unchanged.</p>
+ ${fileControl("gpx", "Import Slopes GPX", "*/*")}<p>GPX uses Varc’s estimated splits. Stops and gaps can divide a descent.</p></section>
  <section id="watch-route" class="panel source"><h2>${icon("watch")} Apple Watch</h2>
  <p>Start a day from a workout route in your Apple Health ZIP or a Watch JSON file.</p>
  ${fileControl("workouts", "Choose Health ZIP", ".zip,application/zip")}
@@ -706,7 +755,7 @@ function render() {
   app!.innerHTML = `<header><div class="wrap">
     <button class="brand" data-page="session" aria-label="Varc home"><img src="${publicUrl("varc.svg")}" alt=""/>Varc</button>
     <nav aria-label="Main">${pages.map((p) => `<button data-page="${p}" ${p === page ? 'aria-current="page"' : ""}>${icon(symbols[p])}${labels[p]}</button>`).join("")}</nav>
-    <div class="device"><span id="offline"></span><button id="units" class="outline" aria-label="Switch to ${us ? "metric" : "US"} units">${us ? "MI" : "KM"}</button></div>
+    <div class="device"><span id="offline"></span><button id="units" class="outline" aria-label="${us ? "MI" : "KM"} · Switch to ${us ? "metric" : "US"} units">${us ? "MI" : "KM"}</button></div>
     </div></header>
     <main class="wrap ${review ? "review" : page}">
     ${
@@ -725,7 +774,7 @@ function render() {
         : page === "session"
           ? homeHtml()
           : page === "logbook"
-            ? logbookHtml(rows, us)
+            ? importNotice + logbookHtml(rows, us)
             : page === "friends"
               ? friendsHtml()
               : page === "video"
@@ -755,6 +804,7 @@ function render() {
       if (button.classList.contains("brand")) reviewing = false;
       if (button.id === "import-return") reviewing = true;
       if (button.dataset.page !== "imports") workouts = [];
+      if (button.dataset.page !== "logbook") importNotice = "";
       const watch = button.id === "from-watch";
       page = button.dataset.page as Page;
       clearErrors();
@@ -799,7 +849,12 @@ function render() {
       state.selected = Number(button.dataset.run);
       state.cursor = 0;
       render();
-      app!.querySelector("#replay")?.scrollIntoView({ block: "start" });
+      const replay = app!.querySelector("#replay");
+      if (replay) replay.scrollIntoView({ block: "start" });
+      else {
+        app!.querySelector(".run-picker")?.scrollIntoView({ block: "center" });
+        app!.querySelector<HTMLSelectElement>("#run-select")?.focus({ preventScroll: true });
+      }
     };
   });
   const preview = app!.querySelector<HTMLVideoElement>("#camera-preview");
@@ -834,6 +889,13 @@ function render() {
   app!.querySelector("#sample-oura-ready")?.addEventListener("click", () => {
     void loadSampleOura(publicUrl("fixtures/sample-oura-readiness.csv")).catch(fail);
   });
+  const dismiss = app!.querySelector<HTMLButtonElement>("#dismiss-import");
+  if (dismiss)
+    dismiss.onclick = () => {
+      importNotice = "";
+      render();
+    };
+  bindFile("#slopes", "slopes");
   bindFile("#gpx", "gpx");
   bindFile("#session", "session");
   bindFile("#workouts", "workouts");
@@ -942,7 +1004,7 @@ function bindTools() {
     if (page === "video") {
       const units = root.querySelector("#units")!;
       units.textContent = us ? "MI" : "KM";
-      units.setAttribute("aria-label", us ? "Switch to metric units" : "Switch to US units");
+      units.setAttribute("aria-label", us ? "MI · Switch to metric units" : "KM · Switch to US units");
     } else render();
   });
   root.querySelector("#recover")?.addEventListener("click", () => {
