@@ -136,3 +136,18 @@ describe("optional Watch and Oura files", () => {
     expect(fromXml.unread.some((note) => note.includes("route_sample.gpx"))).toBe(true);
   });
 });
+
+it("keeps every estimated turn within one downhill segment", () => {
+  const analysis = analyzeSession(loadSample());
+  const runs = analysis.segments.filter(s => s.kind === "run");
+  for (const turn of analysis.turns) {
+    expect(runs.some(run => turn.startT >= run.startT && turn.endT <= run.endT)).toBe(true);
+  }
+});
+
+it("keeps the same peak G when motion records arrive out of order", () => {
+  const input = loadSample();
+  const expected = analyzeSession(input).turns.map(turn => turn.peakG);
+  input.motion.reverse();
+  expect(analyzeSession(input).turns.map(turn => turn.peakG)).toEqual(expected);
+});
