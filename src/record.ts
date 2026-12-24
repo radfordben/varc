@@ -16,6 +16,21 @@ export class SessionRecorder {
   private startedAt = 0;
   private onChange: (() => void) | null = null;
 
+  liveStats() {
+    return {
+      error: this.error,
+      phase: this.phase,
+      points: this.geo.length,
+      samples: this.motion.length,
+      last: this.geo.at(-1),
+      startedAt: this.startedAt,
+    };
+  }
+
+  recentTrack(): GeoSample[] {
+    return this.geo.slice(-1800);
+  }
+
   snapshot(): RecorderSnapshot {
     return {
       phase: this.phase,
@@ -29,16 +44,18 @@ export class SessionRecorder {
     this.error = null;
   }
 
-  async start(onChange?: () => void): Promise<void> {
+  async start(onChange?: () => void, gpsOnly = false): Promise<void> {
     if (this.phase === "recording") return;
     this.geo = [];
     this.motion = [];
     this.error = null;
     this.startedAt = Date.now();
     this.onChange = onChange ?? null;
-    await requestMotionPermission();
+    if (!navigator.geolocation) throw new Error("Recording needs GPS access in a secure browser.");
+    const motion = !gpsOnly && typeof DeviceMotionEvent !== "undefined";
+    if (motion) await requestMotionPermission();
     this.phase = "recording";
-    window.addEventListener("devicemotion", this.onMotion);
+    if (motion) window.addEventListener("devicemotion", this.onMotion);
     this.watchId = navigator.geolocation.watchPosition(
       (position) => {
         const altitude = position.coords.altitude;
@@ -92,8 +109,11 @@ export class SessionRecorder {
     const acc = event.acceleration ?? event.accelerationIncludingGravity;
     const rot = event.rotationRate;
     if (!acc) return;
+    // Bound memory over a long day. The demo uses the same 10 Hz cadence.
+    const t = Date.now();
+    if (t - (this.motion.at(-1)?.t ?? 0) < 100) return;
     this.motion.push({
-      t: Date.now(),
+      t,
       ax: acc.x ?? 0,
       ay: acc.y ?? 0,
       az: acc.z ?? 0,
