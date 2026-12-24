@@ -1,3 +1,4 @@
+import { offlineBuild } from "./scripts/offline-build.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { defineConfig, type Plugin } from "vitest/config";
 import { parseCrewMember, type CrewMember } from "./src/crew.ts";
@@ -56,7 +57,7 @@ function crewRelay(): Plugin {
 
 export default defineConfig({
   base: process.env.VARC_PAGES === "1" ? "/varc/" : "/",
-  plugins: [crewRelay()],
+  plugins: [crewRelay(), offlineBuild()],
   server: { host: true, port: 5173 },
   preview: { host: true, port: 4173 },
   test: {

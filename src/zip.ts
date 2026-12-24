@@ -3,6 +3,11 @@ export interface ZipEntry {
   data: Uint8Array;
 }
 
+export interface ArchiveMember {
+  name: string;
+  stream(): Promise<ReadableStream<Uint8Array>>;
+}
+
 function u16(view: DataView, offset: number): number {
   return view.getUint16(offset, true);
 }
@@ -11,37 +16,33 @@ function u32(view: DataView, offset: number): number {
   return view.getUint32(offset, true);
 }
 
-function findEocd(bytes: Uint8Array): number {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const min = Math.max(0, bytes.length - 22 - 65535);
-  for (let i = bytes.length - 22; i >= min; i -= 1) {
-    if (u32(view, i) === 0x06054b50) return i;
-  }
-  throw new Error("Zip file is missing the end of central directory");
-}
-
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
-  const copy = new Uint8Array(data.byteLength);
-  copy.set(data);
-  const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+async function slice(blob: Blob, offset: number, size: number): Promise<DataView> {
+  if (offset + size > blob.size) throw new Error("The ZIP archive is incomplete");
+  return new DataView(await blob.slice(offset, offset + size).arrayBuffer());
 }
 
 export function isZip(bytes: Uint8Array): boolean {
   return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
-export async function readZip(bytes: Uint8Array): Promise<ZipEntry[]> {
-  if (!isZip(bytes)) throw new Error("File is not a zip");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const eocd = findEocd(bytes);
-  const count = u16(view, eocd + 10);
-  let offset = u32(view, eocd + 16);
-  const entries: ZipEntry[] = [];
+export async function zipMembers(blob: Blob): Promise<ArchiveMember[]> {
+  const length = Math.min(65535 + 22, blob.size);
+  const tail = await slice(blob, blob.size - length, length);
+  let end = length - 22;
+  while (end >= 0 && (u32(tail, end) !== 0x06054b50 || end + 22 + u16(tail, end + 20) !== length))
+    end--;
+  if (end < 0) throw new Error("Zip file is missing the end of central directory");
+  const count = u16(tail, end + 10);
+  const start = u32(tail, end + 16);
+  if (count === 0xffff || start === 0xffffffff) {
+    throw new Error("ZIP64 is unsupported. Extract export.xml and import that file instead.");
+  }
+  const view = await slice(blob, start, u32(tail, end + 12));
+  let offset = 0;
+  const entries: ArchiveMember[] = [];
   const decoder = new TextDecoder();
-
-  for (let i = 0; i < count; i += 1) {
-    if (u32(view, offset) !== 0x02014b50) {
+  for (let i = 0; i < count; i++) {
+    if (offset + 46 > view.byteLength || u32(view, offset) !== 0x02014b50) {
       throw new Error("Zip central directory is invalid");
     }
     const method = u16(view, offset + 10);
@@ -50,22 +51,33 @@ export async function readZip(bytes: Uint8Array): Promise<ZipEntry[]> {
     const extraLen = u16(view, offset + 30);
     const commentLen = u16(view, offset + 32);
     const localOffset = u32(view, offset + 42);
-    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
+    const name = decoder.decode(new Uint8Array(view.buffer, offset + 46, nameLen));
     offset += 46 + nameLen + extraLen + commentLen;
-
     if (name.endsWith("/")) continue;
-    if (u32(view, localOffset) !== 0x04034b50) {
-      throw new Error(`Zip local header is invalid for ${name}`);
-    }
-    const localNameLen = u16(view, localOffset + 26);
-    const localExtraLen = u16(view, localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
-    const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
-    let data: Uint8Array;
-    if (method === 0) data = compressed;
-    else if (method === 8) data = await inflateRaw(compressed);
-    else throw new Error(`Zip entry ${name} uses unsupported compression`);
-    entries.push({ name, data });
+    entries.push({
+      name,
+      async stream() {
+        const header = await slice(blob, localOffset, 30);
+        if (u32(header, 0) !== 0x04034b50) throw new Error(`Invalid ZIP entry for ${name}`);
+        const dataStart = localOffset + 30 + u16(header, 26) + u16(header, 28);
+        const dataEnd = dataStart + compressedSize;
+        if (dataEnd > start) throw new Error(`Incomplete ZIP entry for ${name}`);
+        const stream = blob.slice(dataStart, dataEnd).stream();
+        if (method === 0) return stream;
+        if (method === 8) return stream.pipeThrough(new DecompressionStream("deflate-raw"));
+        throw new Error(`Zip entry ${name} uses unsupported compression`);
+      },
+    });
+  }
+  return entries;
+}
+
+export async function readZip(bytes: Uint8Array): Promise<ZipEntry[]> {
+  const files = await zipMembers(new Blob([new Uint8Array(bytes)]));
+  const entries: ZipEntry[] = [];
+  for (const file of files) {
+    const data = new Uint8Array(await new Response(await file.stream()).arrayBuffer());
+    entries.push({ name: file.name, data });
   }
   return entries;
 }
