@@ -68,3 +68,28 @@ Match: record a day, split runs and lifts, speed, vertical, distance, top speed,
 Approximate: turn count, custom run score, left versus right body turns, G-force, turn radius and corridor, slope pitch, terrain roughness, air events, chairlift tips.
 
 Out of scope: edge angle, edging similarity, parallel skis, Carv Ski:IQ, boot-sensor metric graphs, Turn Monitor, Skills Training, Active Coach.
+
+## Local Slopes MCP
+
+Use a desktop MCP client and Node 22. Install with `npm ci`. In the Slopes Logbook, open a day and select **… → Export As → GPX File → Raw GPS Data** ([Slopes instructions](https://slopes.helpscoutdocs.com/article/13-can-i-export-my-data)). Save the file to a dedicated folder outside the repository. Use one ski day per file. There is no account login or automatic sync.
+
+For a smoke test, point the client at the sample directory. Replace both absolute paths with your own. For real sessions, change the final argument to the folder containing your exports.
+
+```json
+{
+  "mcpServers": {
+    "varc-slopes": {
+      "command": "npm",
+      "args": ["--silent", "--prefix", "/absolute/path/to/varc", "run", "mcp:slopes", "--", "/absolute/path/to/varc/public/fixtures"]
+    }
+  }
+}
+```
+
+The server uses stdio. Running `npm run --silent mcp:slopes -- public/fixtures` directly waits for an MCP client. Ask the client to list exports, then analyze `sample-day.gpx`. Expect two runs, two lifts and no measured G-force.
+
+- `list_slopes_exports` lists GPX filenames directly in the chosen directory.
+- `analyze_slopes_gpx` takes a listed `file` and returns day totals, runs, lifts, score, metrics and a coaching cue. Both tools return up to 50 items per page. Pass the returned `nextOffset` as `offset` to continue.
+- Only regular, non-hidden GPX exports up to 16 MiB are supported. Use distinct times, coordinates and elevations for every point. Varc analyzes the time-sorted track as one timeline. Gaps and noisy GPS may distort speed and splits.
+- Results go to your MCP client, which may send them to its model provider. Filenames can reveal locations. The server returns no raw route, absolute timestamps or file contents. It has no network listener or write tools.
+- The GPS-only score uses turn timing and heading changes. Phone motion can add acceleration terms. Compare scores from like sources only. Neither estimates ski edge angles or reproduces Ski:IQ.

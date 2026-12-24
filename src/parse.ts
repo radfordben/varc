@@ -1,3 +1,4 @@
+import { SaxesParser } from "saxes";
 import type {
   AltitudeSource,
   GeoSample,
@@ -94,9 +95,7 @@ function parseRecovery(value: unknown): RecoveryContext | null {
         ? null
         : asNumber(row.sleepScore, "recovery.sleepScore"),
     hrvMs:
-      row.hrvMs === null || row.hrvMs === undefined
-        ? null
-        : asNumber(row.hrvMs, "recovery.hrvMs"),
+      row.hrvMs === null || row.hrvMs === undefined ? null : asNumber(row.hrvMs, "recovery.hrvMs"),
   };
 }
 
@@ -117,55 +116,85 @@ export function parseSessionInput(value: unknown): SessionInput {
     motion: Array.isArray(row.motion) ? row.motion.map(parseMotionSample) : [],
     heart: Array.isArray(row.heart) ? row.heart.map(parseHeartSample) : [],
     recovery: parseRecovery(row.recovery),
-    watchTrack: Array.isArray(row.watchTrack)
-      ? row.watchTrack.map(parseGeoSample)
-      : [],
+    watchTrack: Array.isArray(row.watchTrack) ? row.watchTrack.map(parseGeoSample) : [],
   };
 }
 
-function attr(tag: string, name: string): string | null {
-  const match = tag.match(new RegExp(`${name}="([^"]+)"`));
-  return match ? match[1] : null;
-}
-
-function inner(block: string, tag: string): string | null {
-  const match = block.match(new RegExp(`<${tag}[^>]*>([^<]*)</${tag}>`));
-  return match ? match[1].trim() : null;
-}
-
-export function parseGpx(xml: string, name = "Imported GPX"): SessionInput {
-  const blocks = xml.match(/<trkpt\b[\s\S]*?<\/trkpt>/g) ?? [];
-  if (blocks.length < 2) {
-    throw new Error("GPX file needs at least two track points");
-  }
-  const geo: GeoSample[] = blocks.map((block, index) => {
-    const latText = attr(block, "lat");
-    const lonText = attr(block, "lon");
-    if (!latText || !lonText) {
-      throw new Error(`GPX point ${index} is missing lat or lon`);
+/** The browser can display untimed tracks. MCP analysis requires measured
+ * times and elevations to avoid reporting synthetic speeds or vertical. */
+export function parseGpx(
+  xml: string,
+  name = "Imported GPX",
+  requireMeasurements = false,
+): SessionInput {
+  const geo: GeoSample[] = [];
+  const parser = new SaxesParser({ xmlns: true });
+  const path: string[] = [];
+  let point: GeoSample | undefined;
+  let text = "";
+  let gpxNamespace = "";
+  const invalid = () => {
+    throw new Error("Expected a well-formed GPX track");
+  };
+  parser.on("error", invalid);
+  parser.on("doctype", invalid);
+  parser.on("opentag", (tag) => {
+    if (!path.length) {
+      if (tag.local !== "gpx") invalid();
+      gpxNamespace = tag.uri;
     }
-    const lat = Number(latText);
-    const lon = Number(lonText);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
-      throw new Error(`GPX point ${index} has invalid coordinates`);
+    path.push(tag.uri === gpxNamespace ? tag.local : "");
+    if (path.length > 64) invalid();
+    if (path.length === 4 && path.join("/") === "gpx/trk/trkseg/trkpt") {
+      const latText = tag.attributes.lat?.value.trim();
+      const lonText = tag.attributes.lon?.value.trim();
+      const lat = Number(latText);
+      const lon = Number(lonText);
+      if (
+        !latText ||
+        !lonText ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        Math.abs(lat) > 90 ||
+        Math.abs(lon) > 180
+      ) {
+        throw new Error(`GPX point ${geo.length} has invalid coordinates`);
+      }
+      point = { lat, lon, t: NaN, altitudeM: null, altitudeSource: "none", speedMps: null };
     }
-    const eleText = inner(block, "ele");
-    const timeText = inner(block, "time");
-    const altitudeM = eleText === null ? null : Number(eleText);
-    const t = timeText ? Date.parse(timeText) : index * 1000;
-    if (!Number.isFinite(t)) {
-      throw new Error(`GPX point ${index} has an invalid time`);
-    }
-    return {
-      t,
-      lat,
-      lon,
-      altitudeM: altitudeM !== null && Number.isFinite(altitudeM) ? altitudeM : null,
-      altitudeSource: altitudeM !== null && Number.isFinite(altitudeM) ? "gps" : "none",
-      speedMps: null,
-    };
+    text = "";
   });
+  const append = (value: string) => {
+    if (point && path.length === 5) text += value;
+  };
+  parser.on("text", append);
+  parser.on("cdata", append);
+  parser.on("closetag", () => {
+    const field = path.pop();
+    if (!point) return;
+    if (path.length === 4 && field === "time") {
+      point.t = Date.parse(text.trim());
+      if (!Number.isFinite(point.t)) throw new Error(`GPX point ${geo.length} has an invalid time`);
+    }
+    if (path.length === 4 && field === "ele" && text.trim() && Number.isFinite(Number(text))) {
+      point.altitudeM = Number(text);
+      point.altitudeSource = "gps";
+    }
+    if (path.length === 3 && field === "trkpt") {
+      if (requireMeasurements && (!Number.isFinite(point.t) || point.altitudeM === null)) {
+        throw new Error("Use a GPX export with a time and elevation on every track point");
+      }
+      if (!Number.isFinite(point.t)) point.t = geo.length * 1000;
+      geo.push(point);
+      point = undefined;
+    }
+  });
+  parser.write(xml).close();
+  if (geo.length < 2) throw new Error("GPX file needs at least two track points");
   geo.sort((a, b) => a.t - b.t);
+  if (requireMeasurements && geo.some((p, i) => i > 0 && p.t === geo[i - 1].t)) {
+    throw new Error("GPX has duplicate timestamps. Export a single session with distinct times");
+  }
   return {
     id: `gpx-${geo[0].t}`,
     name,

@@ -135,7 +135,20 @@ function segmentStats(points: TrackPoint[], kind: SegmentKind): Segment[] {
 }
 
 function detectTurns(points: TrackPoint[], motion: MotionSample[]): Turn[] {
-  const runPoints = points.filter((point) => point.kind === "run");
+  const turns: Turn[] = [];
+  for (let i = 0; i < points.length;) {
+    if (points[i].kind !== "run") {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < points.length && points[i].kind === "run") i++;
+    turns.push(...detectRunTurns(points.slice(start, i), motion));
+  }
+  return turns;
+}
+
+function detectRunTurns(runPoints: TrackPoint[], motion: MotionSample[]): Turn[] {
   if (runPoints.length < 6) return [];
   const turns: Turn[] = [];
   let start = 0;
@@ -182,13 +195,20 @@ function makeTurn(
     slice[slice.length - 1].lon,
   );
   const corridorM = Math.max(0, arcM - chord);
-  const window = motion.filter(
-    (sample) => sample.t >= slice[0].t && sample.t <= slice[slice.length - 1].t,
-  );
-  const peakG =
-    window.length === 0
-      ? null
-      : Math.max(...window.map((sample) => Math.hypot(sample.ax, sample.ay, sample.az) / 9.81));
+  // Locate this turn in a full ski day without rescanning every motion
+  // sample per turn. Samples are ordered once in analyzeSession.
+  let low = 0;
+  let high = motion.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (motion[mid].t < slice[0].t) low = mid + 1;
+    else high = mid;
+  }
+  let peakG: number | null = null;
+  for (let i = low; i < motion.length && motion[i].t <= slice[slice.length - 1].t; i++) {
+    const sample = motion[i];
+    peakG = Math.max(peakG ?? 0, Math.hypot(sample.ax, sample.ay, sample.az) / 9.81);
+  }
   return {
     startT: slice[0].t,
     endT: slice[slice.length - 1].t,
@@ -201,13 +221,12 @@ function makeTurn(
 }
 
 function runPitchDeg(points: TrackPoint[]): number | null {
-  const run = points.filter((point) => point.kind === "run");
-  if (run.length < 2) return null;
   let horiz = 0;
   let drop = 0;
-  for (let i = 1; i < run.length; i += 1) {
-    horiz += haversineM(run[i - 1].lat, run[i - 1].lon, run[i].lat, run[i].lon);
-    drop += Math.max(0, run[i - 1].altitudeM - run[i].altitudeM);
+  for (let i = 1; i < points.length; i += 1) {
+    if (points[i - 1].kind !== "run" || points[i].kind !== "run") continue;
+    horiz += haversineM(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon);
+    drop += Math.max(0, points[i - 1].altitudeM - points[i].altitudeM);
   }
   if (horiz < 1) return null;
   return toDeg(Math.atan2(drop, horiz));
@@ -279,20 +298,26 @@ function scoreFromTurns(turns: Turn[]): SessionAnalysis["score"] {
   }
   const durations = turns.map((turn) => (turn.endT - turn.startT) / 1000);
   const rhythm = clamp(100 - (stdev(durations) / Math.max(0.2, mean(durations))) * 80, 0, 100);
-  const left = turns.filter((turn) => turn.direction === "left");
-  const right = turns.filter((turn) => turn.direction === "right");
-  const leftG = mean(left.map((turn) => turn.peakG ?? 0));
-  const rightG = mean(right.map((turn) => turn.peakG ?? 0));
-  const balanceBase = Math.max(leftG, rightG, 0.1);
-  const balance = clamp(100 - (Math.abs(leftG - rightG) / balanceBase) * 100, 0, 100);
-  const gMean = mean(turns.map((turn) => turn.peakG ?? 0.2));
-  const intensity = clamp(gMean * 80, 0, 100);
   const shape = clamp(
     mean(turns.map((turn) => Math.min(100, Math.abs(turn.headingChangeDeg)))),
     0,
     100,
   );
-  const value = Math.round(2 * mean([rhythm, balance, intensity, shape]));
+  // A GPS-only track provides no evidence for either force or force balance.
+  const components = [rhythm, shape];
+  const forces = (side: TurnDirection) => turns
+    .filter(turn => turn.direction === side)
+    .map(turn => turn.peakG)
+    .filter((g): g is number => g !== null);
+  const left = forces("left");
+  const right = forces("right");
+  if (left.length && right.length) {
+    const difference = Math.abs(mean(left) - mean(right));
+    const balance = 100 * (1 - difference / Math.max(mean(left), mean(right), 0.1));
+    const intensity = clamp(mean([...left, ...right]) * 80, 0, 100);
+    components.push(balance, intensity);
+  }
+  const value = Math.round(2 * mean(components));
   return {
     value: clamp(value, 0, 200),
     name: SCORE_NAME,
@@ -353,7 +378,10 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
   const lifts = segmentStats(points, "lift");
   const idle = segmentStats(points, "idle");
   const segments = [...runs, ...lifts, ...idle].sort((a, b) => a.startT - b.startT);
-  const turns = detectTurns(points, input.motion);
+  const motion = input.motion.some((m, i) => i > 0 && m.t < input.motion[i - 1].t)
+    ? [...input.motion].sort((a, b) => a.t - b.t)
+    : input.motion;
+  const turns = detectTurns(points, motion);
   const durationS =
     points.length > 1 ? (points[points.length - 1].t - points[0].t) / 1000 : 0;
   const distanceM = runs.reduce((sum, run) => sum + run.distanceM, 0);
@@ -368,8 +396,8 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
     liftCount: lifts.length,
   };
   const pitch = runPitchDeg(points);
-  const terrain = terrainHint(input.motion, points);
-  const air = airStats(input.motion, points);
+  const terrain = terrainHint(motion, points);
+  const air = airStats(motion, points);
   const left = turns.filter((turn) => turn.direction === "left");
   const right = turns.filter((turn) => turn.direction === "right");
   const motionUsed = input.motion.length > 0;
@@ -483,7 +511,7 @@ export function analyzeSession(input: SessionInput): SessionAnalysis {
   const chairliftTip = skiingDetected ? pickTip(lastRunTurns.length ? lastRunTurns : turns, pitch) : null;
   const heartAvgBpm = input.heart.length ? mean(input.heart.map((sample) => sample.bpm)) : null;
   const heartMaxBpm = input.heart.length
-    ? Math.max(...input.heart.map((sample) => sample.bpm))
+    ? input.heart.reduce((max, sample) => Math.max(max, sample.bpm), -Infinity)
     : null;
 
   const analysis: SessionAnalysis = {

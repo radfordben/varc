@@ -8,16 +8,20 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "generate-sample": "tsx scripts/generate-sample.ts",
-    "demo": "tsx scripts/run-demo.ts",
-    "check": "npm run generate-sample && vitest run && tsx scripts/check-demo.ts",
-    "test": "vitest run"
+    "generate-sample": "node --import tsx scripts/generate-sample.ts",
+    "demo": "node --import tsx scripts/run-demo.ts",
+    "check": "npm run generate-sample && vitest run && node --import tsx scripts/check-demo.ts",
+    "test": "vitest run",
+    "mcp:slopes": "node --import tsx scripts/slopes-mcp.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "saxes": "^6.0.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12"
